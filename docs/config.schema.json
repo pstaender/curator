@@ -480,6 +480,31 @@
               ],
               "default": "auto",
               "description": "Language of the media center's interface: auto = the computer's language (LANGUAGE / LC_ALL / LC_MESSAGES / LANG), English if it isn't available; en = English; de = German."
+            },
+            "theme": {
+              "type": "string",
+              "enum": [
+                "dark",
+                "light"
+              ],
+              "default": "dark",
+              "description": "Colors of the home screen."
+            },
+            "wallpaper": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{32}\\.(jpg|png|webp|avif)$",
+              "default": null,
+              "description": "Background picture: a file name (no path) in $XDG_DATA_HOME/curator/wallpapers/ of the media center's user, uploaded in the admin panel. null = none. A missing or unreadable file means no wallpaper."
+            },
+            "wallpaper_blur": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 0,
+              "description": "Blur of the wallpaper itself, in pixels at a 1080p reference (like CSS blur()). 0 = sharp. The tiles (frosted glass) blur it twice as much, at least 24 pixels."
             }
           }
         },

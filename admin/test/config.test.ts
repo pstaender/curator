@@ -146,9 +146,23 @@ test("parental settings", () => {
 
 test("home title", () => {
   const v = validateConfig(example);
-  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "Family Cinema", show_title: true, language: "de" });
+  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "Family Cinema", show_title: true, language: "de", theme: "dark", wallpaper: null, wallpaper_blur: 24 });
+  expect(v.ok && v.config.home_screens[1]!.home.theme).toBe("light");
   const w = validateConfig({ version: 1, home: { show_title: false } });
-  expect(w.ok && w.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: false, language: "auto" });
+  expect(w.ok && w.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: false, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 });
+});
+
+test("theme and wallpaper", () => {
+  const wallpaper = `${"0123456789abcdef".repeat(2)}.avif`;
+  const v = validateConfig({ version: 1, home: { theme: "light", wallpaper, wallpaper_blur: 0 } });
+  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: true, language: "auto", theme: "light", wallpaper, wallpaper_blur: 0 });
+  // What was validated comes back the same.
+  const again = v.ok && validateConfig(JSON.parse(JSON.stringify(v.config)));
+  expect(again && again.ok && again.config).toEqual(v.ok && v.config);
+  for (const name of ["a".repeat(32) + ".jpg", "f".repeat(32) + ".png", "0".repeat(32) + ".webp"]) {
+    expect(validateConfig({ version: 1, home: { wallpaper: name, wallpaper_blur: 100 } }).ok).toBe(true);
+  }
+  expect(validateConfig({ version: 1, home: { wallpaper: null } }).ok).toBe(true);
 });
 
 test("paths are checked like on the Rust side", () => {
@@ -206,6 +220,26 @@ const BAD: unknown[] = [
   { version: 1, home: { language: "DE" } },
   { version: 1, home: { language: 1 } },
   { version: 1, home: { logo: "x" } },
+  { version: 1, home: { theme: "blue" } },
+  { version: 1, home: { theme: "Dark" } },
+  { version: 1, home: { theme: 1 } },
+  { version: 1, home: { theme: null } },
+  { version: 1, home: { wallpaper: "../a.jpg" } },
+  { version: 1, home: { wallpaper: "abc.jpg" } },
+  { version: 1, home: { wallpaper: `${"a".repeat(32)}.gif` } },
+  { version: 1, home: { wallpaper: `${"a".repeat(32)}.JPG` } },
+  { version: 1, home: { wallpaper: `${"A".repeat(32)}.jpg` } },
+  { version: 1, home: { wallpaper: `${"a".repeat(31)}.jpg` } },
+  { version: 1, home: { wallpaper: `${"a".repeat(33)}.jpg` } },
+  { version: 1, home: { wallpaper: `/x/${"a".repeat(32)}.jpg` } },
+  { version: 1, home: { wallpaper: `${"a".repeat(32)}.jpg\n` } },
+  { version: 1, home: { wallpaper: "" } },
+  { version: 1, home: { wallpaper: 5 } },
+  { version: 1, home: { wallpaper_blur: 101 } },
+  { version: 1, home: { wallpaper_blur: -1 } },
+  { version: 1, home: { wallpaper_blur: 2.5 } },
+  { version: 1, home: { wallpaper_blur: "10" } },
+  { version: 1, home: { wallpaper_blur: null } },
   { version: 1, parental: { pin_hash: "1234" } },
   { version: 1, parental: { pin_hash: "$argon2id$x", pin_length: 3 } },
   { version: 1, parental: { pin_hash: "$argon2id$x", pin_length: 9 } },

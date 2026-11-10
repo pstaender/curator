@@ -122,6 +122,17 @@ pub fn highscores_path() -> Option<PathBuf> {
 }
 
 /// `$XDG_DATA_HOME/curator/emulators`: saved games and the private copies of DOS games.
+/// `$XDG_DATA_HOME/curator/wallpapers`: wallpapers uploaded in the admin panel (written
+/// there, only read here).
+pub fn wallpapers_dir() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP).join("wallpapers"))
+}
+
+/// `$XDG_CACHE_HOME/curator/wallpapers`: AVIF wallpapers turned into PNG (`wallpaper.rs`).
+pub fn wallpaper_cache_dir() -> Option<PathBuf> {
+    Some(dirs::cache_dir()?.join(APP).join("wallpapers"))
+}
+
 pub fn emulator_data_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("emulators"))
 }

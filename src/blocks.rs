@@ -838,7 +838,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
         // Next piece and numbers: outside of each field (2 players: towards the middle
         // for player 1's right side, outer side for the numbers).
         let right = Pos2::new(field.max.x + 30.0 * s, field.min.y + 10.0 * s);
-        let (dim, bright) = (crate::ui::TEXT_DIM, crate::ui::TEXT);
+        let (dim, bright) = (crate::theme::text_dim(), crate::theme::text());
         text(right, Align2::LEFT_TOP, tr!("Next piece").into(), 24.0, dim);
         let preview =
             Rect::from_min_size(right + Vec2::new(0.0, 36.0 * s), Vec2::splat(unit * 3.2));
@@ -915,7 +915,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
             Align2::CENTER_CENTER,
             t,
             60.0,
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
         let standing = [0, 1]
             .map(|i| tr!("Player {n}: {wins} of 4", n = i + 1, wins = game.wins[i]))
@@ -925,7 +925,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
             Align2::CENTER_CENTER,
             standing,
             32.0,
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
     }
 }

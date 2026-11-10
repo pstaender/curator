@@ -341,16 +341,8 @@ const DE: &[(&str, &str)] = &[
         "Ab {time} bis zum Ende schauen, dann sperren",
     ),
     (
-        "PIN needed. Allows {time} (the rest + 5 min), then locks.",
-        "PIN nötig. Erlaubt {time} (der Rest + 5 Min.), dann wird gesperrt.",
-    ),
-    (
-        "Allow “{name}” to the end",
-        "„{name}“ bis zum Ende erlauben",
-    ),
-    (
-        "Enter the PIN to allow it. Then the media center locks. Back: cancel.",
-        "PIN eingeben, um es zu erlauben. Danach wird das Mediencenter gesperrt. Zurück: abbrechen.",
+        "Allows {time} (the rest + 5 min), then locks.",
+        "Erlaubt {time} (der Rest + 5 Min.), dann wird gesperrt.",
     ),
     ("Continue game", "Spiel fortsetzen"),
     ("Restart game", "Spiel neu starten"),

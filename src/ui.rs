@@ -32,7 +32,7 @@ use crate::tr;
 use crate::usage::SharedTracker;
 use crate::volume::{self, Volume, VolumeCommand};
 use crate::{cover, resume, sites, store};
-use crate::{inhibit, screensaver};
+use crate::{inhibit, screensaver, theme};
 
 /// How long the remote's home button must be held to go to the home screen.
 const HOME_HOLD: Duration = Duration::from_secs(3);
@@ -41,11 +41,6 @@ const COVERED_AFTER: Duration = Duration::from_millis(500);
 
 /// See `App::just_opened`.
 const JUST_OPENED: Duration = Duration::from_millis(350);
-const BG: Color32 = Color32::from_rgb(0x12, 0x14, 0x1c);
-const TILE_BG: Color32 = Color32::from_rgb(0x22, 0x26, 0x34);
-pub const TEXT: Color32 = Color32::from_rgb(0xf2, 0xf4, 0xf8);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9a, 0xa1, 0xb3);
-pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0x8b, 0xff);
 /// Tile text: fixed sizes (never shrunk to fit; long text gets "…" instead), and their
 /// distance from the tile's bottom edge.
 const TILE_TITLE_FONT: f32 = 32.0;
@@ -222,6 +217,25 @@ struct RecentEntry {
     entry: Entry,
 }
 
+/// Which wallpaper is wanted: file, blur and the screen size in pixels.
+#[derive(Clone, PartialEq)]
+struct WallpaperKey {
+    file: String,
+    blur: u32,
+    size: [u32; 2],
+}
+
+type WallpaperJob = Receiver<Result<crate::wallpaper::Wallpaper, String>>;
+
+/// The wallpaper's textures (background, glass), and the one being made.
+#[derive(Default)]
+struct WallpaperState {
+    shown: Option<(WallpaperKey, egui::TextureHandle, egui::TextureHandle)>,
+    /// Asked for last (also when that failed: no retry until something changes).
+    wanted: Option<WallpaperKey>,
+    job: Option<WallpaperJob>,
+}
+
 /// What a long press is on (see `long_press`).
 #[derive(Clone, PartialEq)]
 enum HoldTarget {
@@ -269,12 +283,7 @@ enum VideoItem {
     Back,
 }
 
-/// `pin_set`: "watch to the end" needs the PIN (without one, nobody could be asked).
-fn video_items(
-    position: Option<f64>,
-    tracks: Option<&TrackChoice>,
-    pin_set: bool,
-) -> Vec<VideoItem> {
+fn video_items(position: Option<f64>, tracks: Option<&TrackChoice>) -> Vec<VideoItem> {
     use crate::tracks::{TrackKind, of_kind};
     let mut items = match position {
         Some(p) => vec![VideoItem::Resume(p), VideoItem::Beginning],
@@ -293,7 +302,7 @@ fn video_items(
                 items.push(VideoItem::Audio);
             }
             // Only with a known length: it decides how long the video is allowed.
-            if pin_set && t.duration.is_some() {
+            if t.duration.is_some() {
                 items.push(VideoItem::WatchToEnd);
             }
         }
@@ -747,6 +756,7 @@ pub struct App {
     hold: Option<(crate::long_press::Hold<HoldTarget>, Instant)>,
     /// A long press opened a menu: it takes no OK until that press is let go.
     wait_release: bool,
+    wallpaper: WallpaperState,
 }
 
 impl App {
@@ -842,6 +852,7 @@ impl App {
             ok_held: false,
             hold: None,
             wait_release: false,
+            wallpaper: WallpaperState::default(),
         }
     }
 
@@ -871,6 +882,117 @@ impl App {
             // Menus don't repaint by themselves: be there when it's time to hide it.
             ctx.request_repaint_after(crate::gamepad::CURSOR_HIDES_AFTER.saturating_sub(idle));
         }
+    }
+
+    /// Set the theme for this frame and paint the background: the wallpaper (if one is set
+    /// and loaded) with its blurred copy for the glass boxes, else the theme's color. Games
+    /// and the picture viewer keep their dark look.
+    fn paint_background(&mut self, ctx: &egui::Context, painter: &egui::Painter, screen: Rect) {
+        let home = self.config().0.home;
+        let px = screen.size() * ctx.pixels_per_point();
+        // Never more than 4K: the texture would only cost memory.
+        let shrink = (3840.0 / px.x).min(2160.0 / px.y).min(1.0);
+        let wanted = home.wallpaper.map(|file| WallpaperKey {
+            file,
+            blur: home.wallpaper_blur,
+            size: [
+                (px.x * shrink).round().max(1.0) as u32,
+                (px.y * shrink).round().max(1.0) as u32,
+            ],
+        });
+        self.update_wallpaper(ctx, wanted);
+        let own_look = matches!(
+            self.screen,
+            Screen::Pong(_)
+                | Screen::Bricks(_)
+                | Screen::Blocks(_)
+                | Screen::Dodger(_)
+                | Screen::Picture(_)
+                | Screen::PadSetup(_)
+        );
+        let shown =
+            self.wallpaper.shown.as_ref().filter(|(key, ..)| {
+                Some(&key.file) == self.wallpaper.wanted.as_ref().map(|w| &w.file)
+            });
+        match shown {
+            Some((_, background, glass)) if !own_look => {
+                theme::set(home.theme, None);
+                let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                painter.image(background.id(), screen, full, Color32::WHITE);
+                painter.rect_filled(screen, 0.0, theme::wallpaper_veil());
+                theme::set(
+                    home.theme,
+                    Some(theme::Glass {
+                        texture: glass.id(),
+                        screen,
+                    }),
+                );
+            }
+            _ => {
+                let t = if own_look {
+                    theme::Theme::Dark
+                } else {
+                    home.theme
+                };
+                theme::set(t, None);
+                painter.rect_filled(screen, 0.0, theme::bg());
+            }
+        }
+    }
+
+    /// Start making the wanted wallpaper (in a thread) and take a finished one.
+    fn update_wallpaper(&mut self, ctx: &egui::Context, wanted: Option<WallpaperKey>) {
+        let w = &mut self.wallpaper;
+        if let Some(job) = &w.job {
+            match job.try_recv() {
+                Ok(Ok(done)) => {
+                    w.job = None;
+                    if let Some(key) = w.wanted.clone() {
+                        let image = |img: &image::RgbaImage| {
+                            egui::ColorImage::from_rgba_unmultiplied(
+                                [img.width() as usize, img.height() as usize],
+                                img.as_raw(),
+                            )
+                        };
+                        let options = egui::TextureOptions::LINEAR;
+                        let background =
+                            ctx.load_texture("wallpaper", image(&done.background), options);
+                        let glass =
+                            ctx.load_texture("wallpaper-glass", image(&done.glass), options);
+                        w.shown = Some((key, background, glass));
+                    }
+                }
+                Ok(Err(e)) => {
+                    log::warn!("wallpaper: {e}");
+                    w.job = None;
+                    w.shown = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => w.job = None,
+            }
+        }
+        if wanted == w.wanted {
+            return;
+        }
+        w.wanted = wanted.clone();
+        let Some(key) = wanted else {
+            w.shown = None; // switched off: back to the plain background at once
+            return;
+        };
+        // A new job replaces a running one (its result is dropped with the channel).
+        let Some(path) = store::wallpapers_dir().map(|d| d.join(&key.file)) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let cache = store::wallpaper_cache_dir();
+            let [width, height] = key.size;
+            let result = crate::wallpaper::load(&path, cache.as_deref(), width, height, key.blur);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        w.job = Some(rx);
     }
 
     /// Did the current screen open less than `JUST_OPENED` ago? Then it takes no OK / clicks.
@@ -1029,7 +1151,7 @@ impl App {
             Align2::CENTER_CENTER,
             tr!("Remote setup"),
             font(52.0),
-            TEXT,
+            theme::text(),
         );
 
         if let Some(done) = view.done {
@@ -1050,14 +1172,14 @@ impl App {
                 Align2::CENTER_CENTER,
                 lines.join("\n"),
                 font(26.0),
-                TEXT,
+                theme::text(),
             );
             painter.text(
                 Pos2::new(center.x, screen_rect.max.y - 70.0 * s),
                 Align2::CENTER_CENTER,
                 tr!("Press any button to continue"),
                 font(24.0),
-                TEXT_DIM,
+                theme::text_dim(),
             );
             let pressed = !window_presses.is_empty() || remote_events.iter().any(|e| e.value == 1);
             if done.elapsed() > Duration::from_secs(20)
@@ -1106,21 +1228,21 @@ impl App {
                 total = Action::ALL.len()
             ),
             font(26.0),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         painter.text(
             Pos2::new(center.x, center.y - 60.0 * s),
             Align2::CENTER_CENTER,
             tr!("Press this button on the remote:"),
             font(32.0),
-            TEXT,
+            theme::text(),
         );
         painter.text(
             Pos2::new(center.x, center.y + 20.0 * s),
             Align2::CENTER_CENTER,
             crate::i18n::tr(action.label()),
             font(72.0),
-            ACCENT,
+            theme::accent(),
         );
         painter.text(
             Pos2::new(center.x, center.y + 110.0 * s),
@@ -1130,7 +1252,7 @@ impl App {
                 secs = view.calibration.seconds_left(now)
             ),
             font(24.0),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         if let Some(message) = &view.calibration.message {
             painter.text(
@@ -1154,7 +1276,7 @@ impl App {
             Align2::CENTER_CENTER,
             learned.join("    "),
             font(22.0),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -1205,7 +1327,7 @@ impl App {
             Align2::CENTER_CENTER,
             tr!("Gamepad setup"),
             font(52.0),
-            TEXT,
+            theme::text(),
         );
         if let Some((done, saved)) = view.done {
             painter.text(
@@ -1217,14 +1339,14 @@ impl App {
                     tr!("No button was learned, so nothing changed.")
                 },
                 font(32.0),
-                TEXT,
+                theme::text(),
             );
             painter.text(
                 Pos2::new(center.x, screen_rect.max.y - 70.0 * s),
                 Align2::CENTER_CENTER,
                 tr!("Press any button to continue"),
                 font(24.0),
-                TEXT_DIM,
+                theme::text_dim(),
             );
             let pressed = keys_back
                 || any_remote_press
@@ -1266,7 +1388,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 tr!("Press any button on the gamepad you want to set up"),
                 font(40.0),
-                ACCENT,
+                theme::accent(),
             );
             painter.text(
                 Pos2::new(center.x, center.y + 90.0 * s),
@@ -1276,7 +1398,7 @@ impl App {
                     secs = view.setup.seconds_left(now)
                 ),
                 font(24.0),
-                TEXT_DIM,
+                theme::text_dim(),
             );
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
@@ -1293,21 +1415,21 @@ impl App {
                 total = SnesButton::ALL.len()
             ),
             font(26.0),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         painter.text(
             Pos2::new(center.x, center.y - 60.0 * s),
             Align2::CENTER_CENTER,
             tr!("Press this button on the gamepad:"),
             font(32.0),
-            TEXT,
+            theme::text(),
         );
         painter.text(
             Pos2::new(center.x, center.y + 20.0 * s),
             Align2::CENTER_CENTER,
             crate::i18n::tr(button.label()),
             font(72.0),
-            ACCENT,
+            theme::accent(),
         );
         painter.text(
             Pos2::new(center.x, center.y + 110.0 * s),
@@ -1317,7 +1439,7 @@ impl App {
                 secs = view.setup.seconds_left(now)
             ),
             font(24.0),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         if let Some(message) = &view.setup.message {
             painter.text(
@@ -1357,14 +1479,14 @@ impl App {
         painter.rect_filled(
             rect,
             CornerRadius::same((14.0 * s) as u8),
-            Color32::from_black_alpha(210),
+            theme::scrim(210),
         );
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
             tr!("Keep holding to go to the home screen…"),
             FontId::proportional(26.0 * s),
-            TEXT,
+            theme::text(),
         );
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -1443,7 +1565,7 @@ impl App {
                 let galley = painter.layout_no_wrap(
                     title,
                     FontId::proportional(84.0 * s),
-                    TEXT.gamma_multiply(0.55),
+                    theme::text().gamma_multiply(0.55),
                 );
                 let size = galley.size();
                 let [x, y] = screensaver::title_position(
@@ -1451,7 +1573,7 @@ impl App {
                     [screen_rect.width(), screen_rect.height()],
                     [size.x, size.y],
                 );
-                painter.galley(screen_rect.min + Vec2::new(x, y), galley, TEXT);
+                painter.galley(screen_rect.min + Vec2::new(x, y), galley, theme::text());
                 self.ctx.request_repaint_after(Duration::from_millis(33));
             }
             Some(Saver::Aerial { .. }) => {
@@ -1837,14 +1959,14 @@ impl App {
         painter.rect_filled(
             rect,
             CornerRadius::same((16.0 * s) as u8),
-            Color32::from_black_alpha(220),
+            theme::scrim(220),
         );
         painter.text(
             Pos2::new(rect.center().x, rect.min.y + 32.0 * s),
             Align2::CENTER_CENTER,
             volume_text(shown),
             FontId::proportional(28.0 * s),
-            TEXT,
+            theme::text(),
         );
         if let volume::Shown::Level(level) = shown {
             let bar = Rect::from_min_size(
@@ -1855,7 +1977,11 @@ impl App {
             painter.rect_filled(bar, radius, Color32::from_white_alpha(40));
             let mut filled = bar;
             filled.set_width(bar.width() * level.percent.min(100) as f32 / 100.0);
-            let color = if level.muted { TEXT_DIM } else { ACCENT };
+            let color = if level.muted {
+                theme::text_dim()
+            } else {
+                theme::accent()
+            };
             painter.rect_filled(filled, radius, color);
         }
     }
@@ -2547,7 +2673,6 @@ impl App {
                     Purpose::Exit => self.exit_now(),
                     Purpose::ShutDown => self.shut_down(),
                     Purpose::Switch { id, .. } => self.switch_home_screen(&id),
-                    Purpose::WatchToEnd { .. } => self.watch_to_end(),
                 }
             }
             LockAction::Cancel => self.exit_view = None,
@@ -2581,7 +2706,11 @@ impl App {
         let font = FontId::proportional(30.0 * s);
         // Width from a fixed template, so the box doesn't change size every second.
         let size = painter
-            .layout_no_wrap(tr!("Time left {time}", time = "0:00"), font.clone(), TEXT)
+            .layout_no_wrap(
+                tr!("Time left {time}", time = "0:00"),
+                font.clone(),
+                theme::text(),
+            )
             .size();
         let box_size = size + Vec2::new(44.0 * s, 22.0 * s);
         let (config, _) = self.config();
@@ -2604,7 +2733,13 @@ impl App {
             Color32::from_rgb(0xd9, 0x7a, 0x1e)
         };
         painter.rect_filled(rect, CornerRadius::same((rect.height() / 2.0) as u8), color);
-        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, TEXT);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            theme::text(),
+        );
     }
 
     /// While an external player (mpv/VLC) runs, keep our window at the bottom so the player
@@ -3126,8 +3261,8 @@ impl App {
     }
 
     /// Play a video file like the disc's main movie: languages, resume tracking, no writes.
-    /// The PIN allowed the video of the start options to the end: unlock for the rest of
-    /// it + `usage::WATCH_EXTRA_SECS` and lock as soon as it isn't playing any more
+    /// "Watch to the end, then lock" (no PIN needed): unlock for the rest of the video +
+    /// `usage::WATCH_EXTRA_SECS` and lock as soon as it isn't playing any more
     /// (`track_usage_and_limits`).
     fn watch_to_end(&mut self) {
         let Screen::VideoChoose(menu) = std::mem::replace(&mut self.screen, Screen::Home) else {
@@ -3146,7 +3281,7 @@ impl App {
         if matches!(self.screen, Screen::Playing { .. }) {
             let secs = crate::usage::watch_to_end_secs(duration, position);
             let screen_id = self.config().0.screen_id;
-            log::info!("allowed to the end with the PIN: {secs} s, then locked");
+            log::info!("watching to the end: {secs} s allowed, then locked");
             self.tracker
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -3338,7 +3473,7 @@ impl eframe::App for App {
         let screen_rect = ui.max_rect();
         let s = (screen_rect.height() / 1080.0).max(0.5); // scale factor
         let painter = ui.painter().clone();
-        painter.rect_filled(screen_rect, 0.0, BG);
+        self.paint_background(&ctx, &painter, screen_rect);
 
         let mut keys = Keys::read(&ctx);
         // A screen that just opened ignores OK and clicks for a moment: the press that opened
@@ -3522,6 +3657,10 @@ impl eframe::App for App {
         }
 
         self.hide_cursor_in_games(&ctx);
+        // A video starting (or our window seen behind it): no cursor, like in mpv.
+        if matches!(&self.screen, Screen::Playing { kind, .. } if kind.is_media()) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
 
         match self.screen {
             Screen::Browse(_) => self.browse_screen(ui, &painter, screen_rect, s, &keys),
@@ -3664,7 +3803,7 @@ impl App {
                     screen_rect.width() - 2.0 * margin,
                 ),
                 font,
-                TEXT_DIM,
+                theme::text_dim(),
             );
         }
 
@@ -3692,7 +3831,7 @@ impl App {
                 Align2::LEFT_TOP,
                 label,
                 FontId::proportional(38.0 * s),
-                TEXT,
+                theme::text(),
             );
             // Horizontal scroll: keep the focused tile on screen.
             let sx = self.row_scroll_x.entry(kind as usize).or_insert(0.0);
@@ -4360,7 +4499,7 @@ impl App {
                 screen_rect.width() - title_x - margin - 160.0 * s, // room for "12 / 140"
             ),
             FontId::proportional(42.0 * s),
-            TEXT,
+            theme::text(),
         );
         if b.selected < n {
             painter.text(
@@ -4368,7 +4507,7 @@ impl App {
                 Align2::RIGHT_TOP,
                 format!("{} / {n}", b.selected + 1),
                 FontId::proportional(26.0 * s),
-                TEXT_DIM,
+                theme::text_dim(),
             );
         }
 
@@ -4400,7 +4539,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 tr!("Nothing to show here"),
                 FontId::proportional(32.0 * s),
-                TEXT_DIM,
+                theme::text_dim(),
             );
         }
 
@@ -4435,7 +4574,7 @@ impl App {
                         Align2::LEFT_CENTER,
                         tr!("Recently played"),
                         FontId::proportional(28.0 * s),
-                        TEXT_DIM,
+                        theme::text_dim(),
                     );
                     continue;
                 }
@@ -4452,10 +4591,15 @@ impl App {
                 Vec2::new(screen_rect.width() - 2.0 * margin, row_h - 10.0 * s),
             );
             let selected = i == b.selected;
-            painter.rect_filled(
+            theme::fill_box(
+                painter,
                 rect,
                 CornerRadius::same((12.0 * s) as u8),
-                if selected { ACCENT } else { TILE_BG },
+                if selected {
+                    theme::accent()
+                } else {
+                    theme::tile()
+                },
             );
             let icon_center = Pos2::new(rect.min.x + 45.0 * s, rect.center().y);
             paint_entry_icon(painter, entry.kind, icon_center, 20.0 * s);
@@ -4469,7 +4613,7 @@ impl App {
                     rect.width() - 160.0 * s, // icon on the left, "›" on the right
                 ),
                 FontId::proportional(30.0 * s),
-                TEXT,
+                theme::on(selected),
             );
             if entry.kind == EntryKind::Folder {
                 painter.text(
@@ -4477,7 +4621,11 @@ impl App {
                     Align2::RIGHT_CENTER,
                     "›",
                     FontId::proportional(36.0 * s),
-                    if selected { TEXT } else { TEXT_DIM },
+                    if selected {
+                        theme::on(true)
+                    } else {
+                        theme::text_dim()
+                    },
                 );
             }
             if selected {
@@ -4517,7 +4665,7 @@ impl App {
             Align2::LEFT_CENTER,
             tr!("Enter: open     Hold Enter on a video: options     Esc / Backspace: back"),
             FontId::proportional(22.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
 
         if go_back {
@@ -4658,7 +4806,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 tr!("Loading…"),
                 FontId::proportional(32.0 * s),
-                TEXT_DIM,
+                theme::text_dim(),
             );
         }
 
@@ -4678,7 +4826,7 @@ impl App {
                 band.width() * 0.6,
             ),
             FontId::proportional(24.0 * s),
-            TEXT,
+            theme::text(),
         );
         painter.text(
             Pos2::new(band.max.x - 40.0 * s, band.center().y),
@@ -4689,7 +4837,7 @@ impl App {
                 total = n
             ),
             FontId::proportional(22.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         paint_back_button(painter, back_rect, back_response.hovered(), s);
         self.screen = Screen::Picture(view);
@@ -4804,7 +4952,7 @@ impl App {
                 screen_rect.width() - 160.0 * s,
             ),
             FontId::proportional(44.0 * s),
-            TEXT,
+            theme::text(),
         );
         let folder_name = self
             .config()
@@ -4824,7 +4972,7 @@ impl App {
                 total = view.tracks.len()
             ),
             FontId::proportional(24.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
 
         // Progress
@@ -4839,7 +4987,7 @@ impl App {
         {
             let mut done = bar;
             done.set_width(bar.width() * (pos / dur).clamp(0.0, 1.0) as f32);
-            painter.rect_filled(done, radius, ACCENT);
+            painter.rect_filled(done, radius, theme::accent());
         }
         let time = |t: Option<f64>| t.map(resume::format_time).unwrap_or_else(|| "–".into());
         painter.text(
@@ -4847,14 +4995,14 @@ impl App {
             Align2::LEFT_TOP,
             time(state.position),
             FontId::proportional(22.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         painter.text(
             Pos2::new(bar.max.x, bar.max.y + 14.0 * s),
             Align2::RIGHT_TOP,
             time(state.duration),
             FontId::proportional(22.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         if state.paused {
             painter.text(
@@ -4862,7 +5010,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 tr!("Paused"),
                 FontId::proportional(32.0 * s),
-                TEXT,
+                theme::text(),
             );
         }
         painter.text(
@@ -4870,7 +5018,7 @@ impl App {
             Align2::CENTER_CENTER,
             tr!("Enter: pause   ← →: previous / next   ↑ ↓: ±30 s   Esc: stop"),
             FontId::proportional(22.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         self.screen = Screen::Music(view);
@@ -4955,8 +5103,7 @@ impl App {
             return;
         }
 
-        let pin_set = self.config().0.parental.pin_hash.is_some();
-        let items = video_items(menu.position, menu.tracks.as_ref(), pin_set);
+        let items = video_items(menu.position, menu.tracks.as_ref());
         let last = items.len() - 1;
         let mut selected = menu.selected.min(last);
         // "Reading …" can't be chosen: step over it.
@@ -5011,7 +5158,7 @@ impl App {
                             None => tr!("Watch to the end, then lock").into(),
                         },
                         tr!(
-                            "PIN needed. Allows {time} (the rest + 5 min), then locks.",
+                            "Allows {time} (the rest + 5 min), then locks.",
                             time = resume::format_time(allowed as f64)
                         ),
                     )
@@ -5055,11 +5202,8 @@ impl App {
                 return;
             }
             Some(VideoItem::WatchToEnd) => {
-                // Only a parent may allow it; the menu stays below the PIN pad.
-                self.exit_view = Some(LockView::for_purpose(Purpose::WatchToEnd {
-                    name: menu.entry.name.clone(),
-                }));
                 self.screen = Screen::VideoChoose(menu);
+                self.watch_to_end();
                 return;
             }
             Some(VideoItem::Resume(_) | VideoItem::Beginning | VideoItem::Play) => *menu,
@@ -5126,12 +5270,12 @@ fn paint_website_tile(painter: &egui::Painter, rect: Rect, s: f32, tile: &Websit
     let alpha = if available { 1.0 } else { UNAVAILABLE_ALPHA };
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG.gamma_multiply(alpha));
+    theme::fill_box(painter, rect, radius, theme::tile().gamma_multiply(alpha));
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5170,12 +5314,12 @@ fn paint_program_tile(
 ) {
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG);
+    theme::fill_box(painter, rect, radius, theme::tile());
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5298,13 +5442,21 @@ fn paint_globe_icon(painter: &egui::Painter, center: Pos2, r: f32, alpha: f32) {
 fn paint_lock_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {
     let r = rect.width() / 2.0;
     let c = rect.center();
-    painter.circle_filled(c, r, if focused { ACCENT } else { TILE_BG });
+    painter.circle_filled(
+        c,
+        r,
+        if focused {
+            theme::accent()
+        } else {
+            theme::tile()
+        },
+    );
     if focused {
-        painter.circle_stroke(c, r, Stroke::new(3.0 * s, TEXT));
+        painter.circle_stroke(c, r, Stroke::new(3.0 * s, theme::text()));
     }
     // Body
     let body = Rect::from_center_size(c + Vec2::new(0.0, r * 0.18), Vec2::new(r * 0.9, r * 0.7));
-    painter.rect_filled(body, CornerRadius::same((r * 0.12) as u8), TEXT);
+    painter.rect_filled(body, CornerRadius::same((r * 0.12) as u8), theme::text());
     // Shackle: half circle above the body
     let sr = r * 0.28;
     let sc = Pos2::new(c.x, body.min.y);
@@ -5314,12 +5466,19 @@ fn paint_lock_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32)
             sc + Vec2::new(t.cos() * sr, t.sin() * sr * 1.25)
         })
         .collect();
-    painter.add(egui::Shape::line(points, Stroke::new(r * 0.13, TEXT)));
+    painter.add(egui::Shape::line(
+        points,
+        Stroke::new(r * 0.13, theme::text()),
+    ));
     // Keyhole
     painter.circle_filled(
         body.center(),
         r * 0.09,
-        if focused { ACCENT } else { TILE_BG },
+        if focused {
+            theme::accent()
+        } else {
+            theme::tile()
+        },
     );
 }
 
@@ -5348,7 +5507,10 @@ fn paint_power_hold(
             button.center() + Vec2::new(a.cos() * r, a.sin() * r)
         })
         .collect();
-    painter.add(egui::Shape::line(points, Stroke::new(6.0 * s, ACCENT)));
+    painter.add(egui::Shape::line(
+        points,
+        Stroke::new(6.0 * s, theme::accent()),
+    ));
     if held < LOG_OUT_AFTER {
         return;
     }
@@ -5360,14 +5522,14 @@ fn paint_power_hold(
     painter.rect_filled(
         rect,
         CornerRadius::same((16.0 * s) as u8),
-        Color32::from_black_alpha(225),
+        theme::scrim(225),
     );
     painter.text(
         Pos2::new(rect.center().x, rect.min.y + 36.0 * s),
         Align2::CENTER_CENTER,
         tr!("Release now: log out"),
         FontId::proportional(30.0 * s),
-        TEXT,
+        theme::text(),
     );
     painter.text(
         Pos2::new(rect.center().x, rect.min.y + 76.0 * s),
@@ -5391,13 +5553,21 @@ fn paint_power_hold(
 fn paint_screens_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {
     let r = rect.width() / 2.0;
     let c = rect.center();
-    painter.circle_filled(c, r, if focused { ACCENT } else { TILE_BG });
+    painter.circle_filled(
+        c,
+        r,
+        if focused {
+            theme::accent()
+        } else {
+            theme::tile()
+        },
+    );
     if focused {
-        painter.circle_stroke(c, r, Stroke::new(3.0 * s, TEXT));
+        painter.circle_stroke(c, r, Stroke::new(3.0 * s, theme::text()));
     }
     for (dx, size) in [(-0.22, 0.85), (0.22, 1.0)] {
         let head = c + Vec2::new(dx * r, -0.2 * r * size);
-        painter.circle_filled(head, 0.16 * r * size, TEXT);
+        painter.circle_filled(head, 0.16 * r * size, theme::text());
         let body = Rect::from_center_size(
             c + Vec2::new(dx * r, 0.28 * r),
             Vec2::new(0.42 * r * size, 0.32 * r * size),
@@ -5410,7 +5580,7 @@ fn paint_screens_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f
                 sw: 2,
                 se: 2,
             },
-            TEXT,
+            theme::text(),
         );
     }
 }
@@ -5419,11 +5589,19 @@ fn paint_screens_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f
 fn paint_power_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {
     let r = rect.width() / 2.0;
     let c = rect.center();
-    painter.circle_filled(c, r, if focused { ACCENT } else { TILE_BG });
+    painter.circle_filled(
+        c,
+        r,
+        if focused {
+            theme::accent()
+        } else {
+            theme::tile()
+        },
+    );
     if focused {
-        painter.circle_stroke(c, r, Stroke::new(3.0 * s, TEXT));
+        painter.circle_stroke(c, r, Stroke::new(3.0 * s, theme::text()));
     }
-    let stroke = Stroke::new(r * 0.13, TEXT);
+    let stroke = Stroke::new(r * 0.13, theme::text());
     let ring = r * 0.45;
     // From 1 o'clock clockwise round to 11 o'clock (the gap is at the top).
     let gap = 0.75_f32;
@@ -5458,7 +5636,7 @@ fn back_button(ui: &egui::Ui, screen_rect: Rect, s: f32) -> (Rect, egui::Respons
 
 fn paint_back_button(painter: &egui::Painter, rect: Rect, hovered: bool, s: f32) {
     let fill = if hovered {
-        ACCENT
+        theme::accent()
     } else {
         Color32::from_rgba_unmultiplied(0x2e, 0x33, 0x45, 230)
     };
@@ -5468,7 +5646,7 @@ fn paint_back_button(painter: &egui::Painter, rect: Rect, hovered: bool, s: f32)
         Align2::CENTER_CENTER,
         tr!("‹  Back"),
         FontId::proportional(28.0 * s),
-        TEXT,
+        theme::text(),
     );
 }
 
@@ -5548,12 +5726,12 @@ fn paint_folder_tile(
     let c = |col: Color32| col.gamma_multiply(alpha);
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, c(TILE_BG));
+    theme::fill_box(painter, rect, radius, c(theme::tile()));
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5613,12 +5791,12 @@ fn typed_letters(ctx: &egui::Context) -> (Vec<char>, bool, bool) {
 fn paint_dodger_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG);
+    theme::fill_box(painter, rect, radius, theme::tile());
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5679,12 +5857,12 @@ fn paint_dodger_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
 fn paint_blocks_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG);
+    theme::fill_box(painter, rect, radius, theme::tile());
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5745,12 +5923,12 @@ fn paint_blocks_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
 fn paint_bricks_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG);
+    theme::fill_box(painter, rect, radius, theme::tile());
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5789,7 +5967,7 @@ fn paint_bricks_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
             Vec2::new(bw * 1.6, bw * 0.22),
         ),
         CornerRadius::same(3),
-        TEXT,
+        theme::text(),
     );
     painter.circle_filled(
         Pos2::new(field.center().x + bw * 0.4, field.center().y + bw * 0.5),
@@ -5810,12 +5988,12 @@ fn paint_bricks_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
 fn paint_pong_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
     let rect = rect.expand(focus * 12.0 * s);
     let radius = CornerRadius::same((18.0 * s) as u8);
-    painter.rect_filled(rect, radius, TILE_BG);
+    theme::fill_box(painter, rect, radius, theme::tile());
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5855,7 +6033,11 @@ fn paint_pong_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
     };
     paddle(1.0, 3.2, Color32::from_rgb(0x5c, 0xc8, 0xff));
     paddle(15.0, 5.6, Color32::from_rgb(0xff, 0xa0, 0x5c));
-    painter.circle_filled(field.min + Vec2::new(10.5 * u, 3.6 * u), 0.35 * u, TEXT);
+    painter.circle_filled(
+        field.min + Vec2::new(10.5 * u, 3.6 * u),
+        0.35 * u,
+        theme::text(),
+    );
     paint_tile_texts(
         painter,
         rect,
@@ -5890,7 +6072,7 @@ fn paint_folder_icon(painter: &egui::Painter, center: Pos2, width: f32, alpha: f
 
 /// Small icon for a browser entry, `r` is roughly the half size.
 fn paint_entry_icon(painter: &egui::Painter, kind: EntryKind, center: Pos2, r: f32) {
-    let stroke = Stroke::new((r * 0.12).max(1.5), TEXT);
+    let stroke = Stroke::new((r * 0.12).max(1.5), theme::text());
     match kind {
         EntryKind::Folder => paint_folder_icon(painter, center, r * 2.0, 1.0),
         EntryKind::Video => {
@@ -5906,11 +6088,15 @@ fn paint_entry_icon(painter: &egui::Painter, kind: EntryKind, center: Pos2, r: f
                 center + Vec2::new(r * 0.45, 0.0),
                 center + Vec2::new(-r * 0.3, r * 0.4),
             ];
-            painter.add(egui::Shape::convex_polygon(tri, TEXT, Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(
+                tri,
+                theme::text(),
+                Stroke::NONE,
+            ));
         }
         EntryKind::Audio => {
             let head = center + Vec2::new(-r * 0.35, r * 0.55);
-            painter.circle_filled(head, r * 0.35, TEXT);
+            painter.circle_filled(head, r * 0.35, theme::text());
             let top = center + Vec2::new(r * 0.0, -r * 0.8);
             painter.line_segment([head + Vec2::new(r * 0.33, 0.0), top], stroke);
             painter.line_segment([top, top + Vec2::new(r * 0.55, r * 0.3)], stroke);
@@ -5923,13 +6109,21 @@ fn paint_entry_icon(painter: &egui::Painter, kind: EntryKind, center: Pos2, r: f
                 stroke,
                 StrokeKind::Middle,
             );
-            painter.circle_filled(center + Vec2::new(r * 0.45, -r * 0.35), r * 0.2, TEXT);
+            painter.circle_filled(
+                center + Vec2::new(r * 0.45, -r * 0.35),
+                r * 0.2,
+                theme::text(),
+            );
             let hill = vec![
                 Pos2::new(frame.min.x + r * 0.2, frame.max.y - r * 0.2),
                 Pos2::new(center.x - r * 0.2, center.y - r * 0.2),
                 Pos2::new(center.x + r * 0.5, frame.max.y - r * 0.2),
             ];
-            painter.add(egui::Shape::convex_polygon(hill, TEXT, Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(
+                hill,
+                theme::text(),
+                Stroke::NONE,
+            ));
         }
     }
 }
@@ -5942,12 +6136,17 @@ fn paint_bluray_tile(painter: &egui::Painter, rect: Rect, s: f32, tile: &BlurayT
     };
     let c = |col: Color32| col.gamma_multiply(alpha);
     let rect = rect.expand(focus * 12.0 * s);
-    painter.rect_filled(rect, CornerRadius::same((18.0 * s) as u8), c(TILE_BG));
+    theme::fill_box(
+        painter,
+        rect,
+        CornerRadius::same((18.0 * s) as u8),
+        c(theme::tile()),
+    );
     if focus > 0.0 {
         painter.rect_stroke(
             rect,
             CornerRadius::same((18.0 * s) as u8),
-            Stroke::new(4.0 * s, ACCENT.gamma_multiply(focus)),
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
             StrokeKind::Outside,
         );
     }
@@ -5965,13 +6164,13 @@ fn paint_bluray_tile(painter: &egui::Painter, rect: Rect, s: f32, tile: &BlurayT
         painter.rect_filled(track, radius, c(Color32::from_rgb(0x3a, 0x40, 0x55)));
         let mut bar = track;
         bar.set_width(track.width() * f.clamp(0.0, 1.0));
-        painter.rect_filled(bar, radius, c(ACCENT));
+        painter.rect_filled(bar, radius, c(theme::accent()));
         painter.text(
             Pos2::new(rect.max.x - 30.0 * s, track.center().y),
             Align2::RIGHT_CENTER,
             percent(f),
             FontId::proportional(20.0 * s),
-            c(TEXT_DIM),
+            c(theme::text_dim()),
         );
     }
 }
@@ -5987,8 +6186,13 @@ fn paint_tile_texts(
 ) {
     let max_width = rect.width() - 30.0 * s;
     for (text, size, y, color) in [
-        (title, TILE_TITLE_FONT, TILE_TITLE_Y, TEXT),
-        (subtitle, TILE_SUBTITLE_FONT, TILE_SUBTITLE_Y, TEXT_DIM),
+        (title, TILE_TITLE_FONT, TILE_TITLE_Y, theme::text()),
+        (
+            subtitle,
+            TILE_SUBTITLE_FONT,
+            TILE_SUBTITLE_Y,
+            theme::text_dim(),
+        ),
     ] {
         let font = FontId::proportional(size * s);
         painter.text(
@@ -6013,7 +6217,7 @@ fn paint_disc_icon(painter: &egui::Painter, center: Pos2, r: f32, alpha: f32) {
     painter.circle_filled(center, r * 0.75, c(Color32::from_rgb(0x8d, 0xbd, 0xfa)));
     painter.circle_filled(center, r * 0.55, c(Color32::from_rgb(0xb9, 0xd6, 0xfc)));
     painter.circle_filled(center, r * 0.32, c(Color32::from_rgb(0xdc, 0xe4, 0xf0)));
-    painter.circle_filled(center, r * 0.12, c(TILE_BG));
+    painter.circle_filled(center, r * 0.12, c(theme::tile()));
     // highlight
     let hl = Color32::from_rgba_unmultiplied(255, 255, 255, 60).gamma_multiply(alpha);
     painter.circle_stroke(center, r * 0.85, Stroke::new(r * 0.04, hl));
@@ -6097,14 +6301,19 @@ pub fn paint_menu(
     selected: usize,
 ) -> Option<usize> {
     const ROW_STEP: f32 = 105.0;
-    painter.rect_filled(screen, 0.0, Color32::from_black_alpha(190));
+    painter.rect_filled(screen, 0.0, theme::scrim(190));
     // A long list (e.g. a film's subtitles) scrolls with the selection.
     let fits = (((screen.height() / s - 240.0) / ROW_STEP).floor() as usize).max(1);
     let shown = items.len().min(fits);
     let first = selected.saturating_sub(shown / 2).min(items.len() - shown);
     let height = 150.0 + shown as f32 * ROW_STEP + 30.0;
     let panel = Rect::from_center_size(screen.center(), Vec2::new(720.0 * s, height * s));
-    painter.rect_filled(panel, CornerRadius::same((24.0 * s) as u8), TILE_BG);
+    theme::fill_box(
+        painter,
+        panel,
+        CornerRadius::same((24.0 * s) as u8),
+        theme::tile(),
+    );
     painter.text(
         Pos2::new(panel.center().x, panel.min.y + 50.0 * s),
         Align2::CENTER_TOP,
@@ -6115,7 +6324,7 @@ pub fn paint_menu(
             panel.width() - 60.0 * s,
         ),
         FontId::proportional(40.0 * s),
-        TEXT,
+        theme::text(),
     );
     let mut clicked = None;
     for (i, item) in items.iter().enumerate().skip(first).take(shown) {
@@ -6127,12 +6336,13 @@ pub fn paint_menu(
             Vec2::new(panel.width() - 120.0 * s, (ROW_STEP - 15.0) * s),
         );
         let fill = if i == selected {
-            ACCENT
+            theme::accent()
         } else {
-            Color32::from_rgb(0x2e, 0x33, 0x45)
+            theme::row()
         };
         let alpha = if item.enabled { 1.0 } else { 0.45 };
-        painter.rect_filled(
+        theme::fill_box(
+            painter,
             row,
             CornerRadius::same((14.0 * s) as u8),
             fill.gamma_multiply(alpha),
@@ -6146,7 +6356,7 @@ pub fn paint_menu(
             Align2::LEFT_CENTER,
             &item.label,
             FontId::proportional(32.0 * s),
-            TEXT.gamma_multiply(alpha),
+            theme::on(i == selected).gamma_multiply(alpha),
         );
         if has_hint {
             painter.text(
@@ -6154,7 +6364,7 @@ pub fn paint_menu(
                 Align2::LEFT_CENTER,
                 &item.hint,
                 FontId::proportional(20.0 * s),
-                TEXT.gamma_multiply(0.75 * alpha),
+                theme::on(i == selected).gamma_multiply(0.75 * alpha),
             );
         }
         if ui
@@ -6172,7 +6382,7 @@ pub fn paint_menu(
             Align2::CENTER_CENTER,
             "• • •",
             FontId::proportional(20.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         )
     };
     if first > 0 {
@@ -6198,17 +6408,17 @@ fn paint_hold_progress(painter: &egui::Painter, rect: Rect, s: f32, progress: f3
     painter.rect_filled(track, radius, Color32::from_white_alpha(50));
     let mut bar = track;
     bar.set_width(track.width() * shown);
-    painter.rect_filled(bar, radius, TEXT);
+    painter.rect_filled(bar, radius, theme::text());
 }
 
 fn paint_overlay(painter: &egui::Painter, screen: Rect, s: f32, title: &str, body: &str) {
-    painter.rect_filled(screen, 0.0, Color32::from_black_alpha(200));
+    painter.rect_filled(screen, 0.0, theme::scrim(200));
     painter.text(
         screen.center() - Vec2::new(0.0, 40.0 * s),
         Align2::CENTER_CENTER,
         title,
         FontId::proportional(44.0 * s),
-        TEXT,
+        theme::text(),
     );
     for (i, line) in body.lines().enumerate() {
         painter.text(
@@ -6216,14 +6426,19 @@ fn paint_overlay(painter: &egui::Painter, screen: Rect, s: f32, title: &str, bod
             Align2::CENTER_CENTER,
             line,
             FontId::proportional(26.0 * s),
-            TEXT_DIM,
+            theme::text_dim(),
         );
     }
 }
 
 /// Shorten `text` with "…" so that it fits into `max_width` (measured with the real font).
 fn fit_text(painter: &egui::Painter, text: &str, font: &FontId, max_width: f32) -> String {
-    let width = |t: String| painter.layout_no_wrap(t, font.clone(), TEXT).size().x;
+    let width = |t: String| {
+        painter
+            .layout_no_wrap(t, font.clone(), theme::text())
+            .size()
+            .x
+    };
     if width(text.to_string()) <= max_width {
         return text.to_string();
     }

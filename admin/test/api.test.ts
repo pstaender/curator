@@ -40,6 +40,7 @@ beforeAll(async () => {
     statisticsDir: join(configDir, "statistics"),
     remotePowerRule: join(configDir, "remote-power.rules"),
     libraryDir: join(configDir, "library"),
+    wallpaperDir: join(configDir, "wallpapers"),
     listMediaCenters: async () => runningPids,
   });
   base = `http://127.0.0.1:${server.port}`;
@@ -153,7 +154,7 @@ test("reads default config, rejects invalid, saves and applies valid config", as
         id: "home",
         name: "Home",
         default: true,
-        home: { title: "curator", show_title: true, language: "auto" },
+        home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 },
         discs: { enabled: true, allow_disc_menu: false, audio_languages: ["deu"], subtitle_languages: [] },
         folders: [],
         emulators: [],
@@ -210,6 +211,98 @@ test("uploads no game uses go away, later and only those", async () => {
   expect(await pruneLibrary(library, config, Date.now() + 2 * 86400_000)).toBe(1);
   expect(existsSync(used)).toBe(true);
   expect(existsSync(unused)).toBe(false);
+});
+
+test("wallpapers: uploaded by their magic bytes, served, path names refused", async () => {
+  const upload = (body: BodyInit | Uint8Array, headers: Record<string, string> = { "X-Curator": "1", Cookie: cookie, "Content-Type": "image/gif" }) =>
+    fetch(`${base}/api/wallpaper`, { method: "POST", headers, body: body as BodyInit });
+  const dir = join(configDir, "wallpapers");
+  const bytes = (...parts: (number[] | string)[]) =>
+    new Uint8Array(parts.flatMap((p) => (typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p)));
+  const samples: [string, Uint8Array, string][] = [
+    ["jpg", bytes([0xff, 0xd8, 0xff, 0xe0], "rest"), "image/jpeg"],
+    ["png", bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "rest"), "image/png"],
+    ["webp", bytes("RIFF", [1, 2, 3, 4], "WEBPVP8 "), "image/webp"],
+    ["avif", bytes([0, 0, 0, 16], "ftypavif", [0, 0, 0, 0]), "image/avif"],
+    // "avis" only among the compatible brands.
+    ["avif", bytes([0, 0, 0, 24], "ftypmif1", [0, 0, 0, 0], "miafavis"), "image/avif"],
+  ];
+  for (const [type, body, contentType] of samples) {
+    const res = await upload(body);
+    expect(res.status).toBe(200);
+    const { file } = (await res.json()) as { file: string };
+    expect(file).toMatch(new RegExp(`^[0-9a-f]{32}\\.${type}$`));
+    expect(new Uint8Array(readFileSync(join(dir, file)))).toEqual(body as Uint8Array<ArrayBuffer>);
+    const served = await fetch(`${base}/api/wallpaper/${file}`, { headers: { Cookie: cookie } });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe(contentType);
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(body as Uint8Array<ArrayBuffer>);
+    expect((await fetch(`${base}/api/wallpaper/${file}`)).status).toBe(401);
+  }
+  // Each upload gets its own name.
+  const a = (await (await upload(samples[0]![1])).json()) as { file: string };
+  const b = (await (await upload(samples[0]![1])).json()) as { file: string };
+  expect(a.file).not.toBe(b.file);
+  // Wrong magic bytes, whatever the browser claims.
+  for (const body of ["GIF89a....", bytes([0, 0, 0, 16], "ftypmp42", [0, 0, 0, 0]), bytes([0, 0, 0, 8], "ftypavif"), "RIFF1234WAVE", "", bytes([0xff, 0xd8])]) {
+    expect((await upload(body, { "X-Curator": "1", Cookie: cookie, "Content-Type": "image/jpeg" })).status).toBe(400);
+  }
+  const big = new Uint8Array(10 * 1024 * 1024 + 1);
+  big.set([0xff, 0xd8, 0xff]);
+  expect((await upload(big)).status).toBe(413);
+  expect((await upload(big.subarray(0, 10 * 1024 * 1024))).status).toBe(200);
+  expect((await upload(samples[0]![1], { Cookie: cookie })).status).toBe(403);
+  expect((await upload(samples[0]![1], { "X-Curator": "1", Cookie: cookie, Origin: "http://evil.example" })).status).toBe(403);
+  expect((await upload(samples[0]![1], { "X-Curator": "1" })).status).toBe(401);
+  // Only our own names are served.
+  writeFileSync(join(configDir, "secret.jpg"), "x");
+  for (const name of ["..%2Fsecret.jpg", "%2E%2E%2Fsecret.jpg", "abc.jpg", `${"a".repeat(32)}.gif`, `${"a".repeat(32)}.jpg`]) {
+    expect((await fetch(`${base}/api/wallpaper/${name}`, { headers: { Cookie: cookie } })).status).toBe(404);
+  }
+  // The other routes keep their small body limit.
+  expect((await call("PUT", "/api/config", { version: 2, padding: "x".repeat(70 * 1024) })).status).toBe(400);
+});
+
+test("wallpapers no home screen uses go away, later and only ours", async () => {
+  const { pruneWallpapers } = await import("../src/wallpapers");
+  const { defaultConfig } = await import("../src/config");
+  const { utimesSync } = await import("node:fs");
+  const dir = join(configDir, "prune-wallpapers");
+  mkdirSync(dir, { recursive: true });
+  const used = `${"1".repeat(32)}.png`;
+  const unused = `${"2".repeat(32)}.jpg`;
+  const fresh = `${"3".repeat(32)}.webp`;
+  const other = "holiday.jpg";
+  const old = (Date.now() - 2 * 86400_000) / 1000;
+  for (const name of [used, unused, fresh, other]) writeFileSync(join(dir, name), "x");
+  for (const name of [used, unused, other]) utimesSync(join(dir, name), old, old);
+  const config = defaultConfig();
+  config.home_screens[0]!.home.wallpaper = used;
+  expect(await pruneWallpapers(dir, config)).toBe(1);
+  expect([used, unused, fresh, other].map((n) => existsSync(join(dir, n)))).toEqual([true, false, true, true]);
+  // A missing folder is fine.
+  expect(await pruneWallpapers(join(dir, "missing"), config)).toBe(0);
+});
+
+test("saving the config removes old unused wallpapers", async () => {
+  const { utimesSync } = await import("node:fs");
+  const dir = join(configDir, "wallpapers");
+  mkdirSync(dir, { recursive: true });
+  const kept = `${"4".repeat(32)}.jpg`;
+  const gone = `${"5".repeat(32)}.jpg`;
+  const old = (Date.now() - 2 * 86400_000) / 1000;
+  for (const name of [kept, gone]) {
+    writeFileSync(join(dir, name), "x");
+    utimesSync(join(dir, name), old, old);
+  }
+  const { data } = await call("GET", "/api/config");
+  const config = data.config;
+  config.home_screens[0].home = { ...config.home_screens[0].home, theme: "light", wallpaper: kept, wallpaper_blur: 40 };
+  expect((await call("PUT", "/api/config", config)).status).toBe(200);
+  expect((await call("GET", "/api/config")).data.config.home_screens[0].home).toMatchObject({ theme: "light", wallpaper: kept, wallpaper_blur: 40 });
+  for (let i = 0; i < 50 && existsSync(join(dir, gone)); i++) await Bun.sleep(10);
+  expect(existsSync(join(dir, kept))).toBe(true);
+  expect(existsSync(join(dir, gone))).toBe(false);
 });
 
 test("allowed host names apply at once and are saved", async () => {

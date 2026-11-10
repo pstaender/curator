@@ -455,7 +455,7 @@ pub(crate) fn menu(
         Align2::CENTER_CENTER,
         title,
         FontId::proportional(64.0 * s),
-        crate::ui::TEXT,
+        crate::theme::text(),
     );
     let mut chosen = input.enter.then_some(selected);
     for (i, item) in items.iter().enumerate() {
@@ -472,7 +472,7 @@ pub(crate) fn menu(
             chosen = Some(i);
         }
         let fill = if i == selected {
-            crate::ui::ACCENT
+            crate::theme::accent()
         } else {
             Color32::from_rgb(0x22, 0x26, 0x34)
         };
@@ -482,7 +482,7 @@ pub(crate) fn menu(
             Align2::CENTER_CENTER,
             *item,
             FontId::proportional(34.0 * s),
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
     }
     (selected, chosen)
@@ -494,7 +494,7 @@ pub(crate) fn paint_hint(painter: &egui::Painter, screen: Rect, s: f32, text: &s
         Align2::CENTER_CENTER,
         text,
         FontId::proportional(26.0 * s),
-        crate::ui::TEXT_DIM,
+        crate::theme::text_dim(),
     );
 }
 
@@ -507,7 +507,7 @@ pub(crate) fn popup(painter: &egui::Painter, screen: Rect, s: f32, panel: Rect) 
     painter.rect_stroke(
         panel,
         radius,
-        egui::Stroke::new(4.0 * s, crate::ui::ACCENT),
+        egui::Stroke::new(4.0 * s, crate::theme::accent()),
         egui::StrokeKind::Outside,
     );
 }
@@ -555,7 +555,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game) {
         painter.circle_filled(
             at(game.ball[0], game.ball[1]),
             BALL * scale / 2.0,
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
     }
     let score_y = field.min.y - 60.0 * s;
@@ -568,7 +568,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game) {
             Align2::CENTER_CENTER,
             game.score[i].to_string(),
             FontId::monospace(64.0 * s),
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
     }
 }

@@ -927,7 +927,13 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
     } else {
         tr!("Stage {n}", n = game.number)
     };
-    label(left, Align2::RIGHT_TOP, stage_text, 34.0, crate::ui::TEXT);
+    label(
+        left,
+        Align2::RIGHT_TOP,
+        stage_text,
+        34.0,
+        crate::theme::text(),
+    );
     if game.kind == StageKind::Bonus {
         label(
             left + Vec2::new(0.0, 50.0 * s),
@@ -943,35 +949,35 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
         Align2::LEFT_TOP,
         tr!("Points").into(),
         24.0,
-        crate::ui::TEXT_DIM,
+        crate::theme::text_dim(),
     );
     label(
         right + Vec2::new(0.0, 32.0 * s),
         Align2::LEFT_TOP,
         game.score.to_string(),
         44.0,
-        crate::ui::TEXT,
+        crate::theme::text(),
     );
     label(
         right + Vec2::new(0.0, 100.0 * s),
         Align2::LEFT_TOP,
         tr!("Best").into(),
         24.0,
-        crate::ui::TEXT_DIM,
+        crate::theme::text_dim(),
     );
     label(
         right + Vec2::new(0.0, 132.0 * s),
         Align2::LEFT_TOP,
         best.max(game.score).to_string(),
         32.0,
-        crate::ui::TEXT,
+        crate::theme::text(),
     );
     label(
         right + Vec2::new(0.0, 190.0 * s),
         Align2::LEFT_TOP,
         tr!("Paddles: {n}", n = game.lives),
         24.0,
-        crate::ui::TEXT_DIM,
+        crate::theme::text_dim(),
     );
     for i in 0..game.lives.min(MAX_LIFE_ICONS) {
         let p = right
@@ -996,7 +1002,7 @@ fn paint_game(painter: &egui::Painter, screen: Rect, s: f32, game: &Game, best: 
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(48.0 * s),
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
     }
 }

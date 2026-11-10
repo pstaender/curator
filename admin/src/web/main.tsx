@@ -20,6 +20,8 @@ import {
   type FolderSettings,
   type HomeScreen,
   type Language,
+  type Theme,
+  MAX_WALLPAPER_BLUR,
   type LimitRule,
   type Scope,
   type WebsiteSettings,
@@ -689,7 +691,113 @@ function HomeTab({ config, setConfig }: ScreenProps) {
         </select>
         <small className="hint">Language of the media center on the TV (and of the website window).</small>
       </label>
+      <label className="field" style={{ marginTop: 6 }}>
+        <span>Theme</span>
+        <select
+          value={config.home.theme}
+          onChange={(e) => setConfig({ ...config, home: { ...config.home, theme: e.target.value as Theme } })}
+        >
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </select>
+        <small className="hint">Colors of the home screen on the TV.</small>
+      </label>
+      <WallpaperField config={config} setConfig={setConfig} />
     </section>
+  );
+}
+
+/** Same limit as the server (wallpapers.ts). */
+const MAX_WALLPAPER_BYTES = 10 * 1024 * 1024;
+const WALLPAPER_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+
+/** The home screen's wallpaper: uploaded at once, in the settings after "Save and apply". */
+function WallpaperField({ config, setConfig }: ScreenProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [blurText, setBlurText] = useState(String(config.home.wallpaper_blur));
+  useEffect(() => setBlurText(String(config.home.wallpaper_blur)), [config.home.wallpaper_blur]);
+  const setHome = (patch: Partial<HomeScreen["home"]>) => setConfig({ ...config, home: { ...config.home, ...patch } });
+  const { wallpaper } = config.home;
+
+  const upload = async (file: File) => {
+    setError(null);
+    if (file.size > MAX_WALLPAPER_BYTES) {
+      setError("The picture is too big (at most 10 MB).");
+      return;
+    }
+    if (file.size === 0) {
+      setError("The file is empty.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/wallpaper", { method: "POST", headers: { "X-Curator": "1", "Content-Type": "application/octet-stream" }, body: file });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Upload failed (${res.status})`);
+      setHome({ wallpaper: data.file });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="field" style={{ marginTop: 6 }}>
+        <span>Wallpaper</span>
+        <div className="wallpaper">
+          <div className="wallpaper-preview">
+            {wallpaper ? <img key={wallpaper} src={`/api/wallpaper/${wallpaper}`} alt="" /> : <span className="hint">none</span>}
+          </div>
+          <div className="row">
+            <label className={`upload small${busy ? " busy" : ""}`}>
+              <button type="button" className="small" disabled={busy} onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement).click()}>
+                {busy ? "Uploading…" : wallpaper ? "Choose another picture…" : "Choose a picture…"}
+              </button>
+              <input
+                type="file"
+                hidden
+                accept={WALLPAPER_TYPES.join(",")}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void upload(file);
+                }}
+              />
+            </label>
+            {wallpaper && (
+              <button type="button" className="small" disabled={busy} onClick={() => setHome({ wallpaper: null })}>
+                <Icon name="trash" size={16} /> Remove
+              </button>
+            )}
+          </div>
+        </div>
+        <small className="hint">JPEG, PNG, WebP or AVIF, at most 10 MB. Shown behind the tiles after "Save and apply".</small>
+        {error && <small className="hint" style={{ color: "var(--err-text)" }}>{error}</small>}
+      </div>
+      {wallpaper && (
+        <label className="field" style={{ marginTop: 6 }}>
+          <span>Blur the wallpaper (px)</span>
+          <input
+            type="number"
+            min={0}
+            max={MAX_WALLPAPER_BLUR}
+            step={1}
+            value={blurText}
+            style={{ maxWidth: 120 }}
+            onChange={(e) => {
+              setBlurText(e.target.value);
+              const n = Number(e.target.value);
+              if (e.target.value !== "" && Number.isInteger(n) && n >= 0 && n <= MAX_WALLPAPER_BLUR) setHome({ wallpaper_blur: n });
+            }}
+            onBlur={() => setBlurText(String(config.home.wallpaper_blur))}
+          />
+          <small className="hint">0 = sharp (0 to {MAX_WALLPAPER_BLUR}). The tiles are frosted glass: they blur the wallpaper twice as much, at least 24 px.</small>
+        </label>
+      )}
+    </>
   );
 }
 

@@ -585,6 +585,35 @@ pub struct HomeSettings {
     /// Interface language: `auto` (the computer's language, English if it isn't
     /// available), or one of `LANGUAGES`.
     pub language: String,
+    pub theme: Theme,
+    /// File name in `store::wallpapers_dir()` (uploaded by the admin interface), drawn
+    /// over the whole background; the tiles become frosted glass.
+    pub wallpaper: Option<String>,
+    /// Blur of the wallpaper, in pixels of a 1080p screen (0 … `MAX_WALLPAPER_BLUR`); the
+    /// tiles blur it twice as much, at least 24 (`wallpaper::glass_blur`).
+    pub wallpaper_blur: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+pub const MAX_WALLPAPER_BLUR: u32 = 100;
+
+/// `<32 hex digits>.<jpg|png|webp|avif>`: names the admin interface gives uploads (no paths).
+pub fn valid_wallpaper_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.split_once('.') else {
+        return false;
+    };
+    stem.len() == 32
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && matches!(ext, "jpg" | "png" | "webp" | "avif")
 }
 
 /// Values of `home.language`.
@@ -596,6 +625,9 @@ impl Default for HomeSettings {
             title: "curator".into(),
             show_title: true,
             language: "auto".into(),
+            theme: Theme::Dark,
+            wallpaper: None,
+            wallpaper_blur: 0,
         }
     }
 }
@@ -1050,6 +1082,16 @@ fn validate_screen(screen: &HomeScreen) -> Result<(), String> {
             LANGUAGES.join(", ")
         ));
     }
+    if let Some(name) = &screen.home.wallpaper
+        && !valid_wallpaper_name(name)
+    {
+        return Err("home.wallpaper: not a wallpaper file name".into());
+    }
+    if screen.home.wallpaper_blur > MAX_WALLPAPER_BLUR {
+        return Err(format!(
+            "home.wallpaper_blur: at most {MAX_WALLPAPER_BLUR} pixels"
+        ));
+    }
     if screen.limits.len() > MAX_LIMITS {
         return Err(format!("limits: at most {MAX_LIMITS} rules"));
     }
@@ -1468,6 +1510,24 @@ mod tests {
     }
 
     #[test]
+    fn theme_and_wallpaper() {
+        let c = parse(r#"{"version":1}"#).unwrap();
+        let home = &c.home_screens[0].home;
+        assert_eq!(
+            (home.theme, home.wallpaper.as_deref(), home.wallpaper_blur),
+            (Theme::Dark, None, 0)
+        );
+        let c = parse(
+            r#"{"version":1,"home":{"theme":"light","wallpaper":"0123456789abcdef0123456789abcdef.avif","wallpaper_blur":0}}"#,
+        )
+        .unwrap();
+        let home = &c.home_screens[0].home;
+        assert_eq!(home.theme, Theme::Light);
+        assert_eq!(home.wallpaper_blur, 0);
+        assert!(parse(r#"{"version":1,"home":{"wallpaper":null}}"#).is_ok());
+    }
+
+    #[test]
     fn example_websites() {
         let config = parse(include_str!("../docs/config.example.json")).unwrap();
         assert_eq!(config.home_screens[0].websites.len(), 2);
@@ -1600,6 +1660,26 @@ mod tests {
     #[test]
     fn rejects_bad_configs() {
         for bad in [
+            r#"{"version":1,"home":{"theme":"blue"}}"#,
+            r#"{"version":1,"home":{"theme":1}}"#,
+            r#"{"version":1,"home":{"wallpaper":"../a.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"abc.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"0123456789abcdef0123456789abcdef.gif"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"0123456789ABCDEF0123456789abcdef.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":5}}"#,
+            r#"{"version":1,"home":{"wallpaper_blur":101}}"#,
+            r#"{"version":1,"home":{"wallpaper_blur":-1}}"#,
+            r#"{"version":1,"home":{"wallpaper_blur":2.5}}"#,
+            r#"{"version":1,"home":{"wallpaper_blur":"10"}}"#,
+            r#"{"version":1,"home":{"theme":"Dark"}}"#,
+            r#"{"version":1,"home":{"theme":null}}"#,
+            r#"{"version":1,"home":{"wallpaper":"/x/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.JPG"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg"}}"#,
+            r#"{"version":1,"home":{"wallpaper":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg\n"}}"#,
+            r#"{"version":1,"home":{"wallpaper":""}}"#,
+            r#"{"version":1,"home":{"wallpaper_blur":null}}"#,
             r#"{"version":2}"#,
             r#"{}"#,
             r#"{"version":1,"unknown":true}"#,

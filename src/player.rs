@@ -126,7 +126,10 @@ fn mpv_movie(movie: &MovieOptions) -> Command {
         .arg("--no-terminal")
         // GPU first; then SDL/X11. The old Xv/VDPAU outputs are skipped: without a usable GPU
         // (e.g. remote desktop) mpv hung there with a tiny, invisible window.
-        .arg("--vo=gpu-next,gpu,sdl,x11");
+        .arg("--vo=gpu-next,gpu,sdl,x11")
+        // No mouse cursor over the video (an air-mouse remote moves it all the time, so
+        // hiding it after a moment of rest isn't enough); clicks still work.
+        .arg("--cursor-autohide=always");
     mpv_no_writes(&mut cmd, movie.cache_dir);
     if let Some(dir) = movie.cache_dir {
         // Esc / Backspace / remote "back" close the video (see MPV_INPUT_CONF).
@@ -909,6 +912,7 @@ mod tests {
             "--input-ipc-server=/run/s.sock",
             "--alang=deu,ger",
             "--screenshot-dir=/c/screenshots",
+            "--cursor-autohide=always",
         ] {
             assert!(a.contains(&expected.to_string()), "{expected}");
         }

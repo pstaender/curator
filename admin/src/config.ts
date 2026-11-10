@@ -142,7 +142,19 @@ export interface HomeSettings {
   show_title: boolean;
   /** Interface language of the media center: "auto" = the computer's language (English if not available). */
   language: Language;
+  /** Colors of the home screen. */
+  theme: Theme;
+  /** File name in $XDG_DATA_HOME/curator/wallpapers/ (uploaded in the admin panel), or null. */
+  wallpaper: string | null;
+  /** Blur of the wallpaper in pixels at 1080p (0-100); the tiles blur it twice as much, at least 24. */
+  wallpaper_blur: number;
 }
+
+export const THEMES = ["dark", "light"] as const;
+export type Theme = (typeof THEMES)[number];
+/** A stored wallpaper's name: 32 random hex digits and the type found by its magic bytes. */
+export const WALLPAPER_NAME = /^[0-9a-f]{32}\.(jpg|png|webp|avif)$/;
+export const MAX_WALLPAPER_BLUR = 100;
 
 export const LANGUAGES = ["auto", "en", "de"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -315,7 +327,7 @@ export function newHomeScreen(id: string, name: string): HomeScreen {
     id,
     name,
     default: false,
-    home: { title: "curator", show_title: true, language: "auto" },
+    home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 },
     discs: { enabled: true, allow_disc_menu: true, audio_languages: [], subtitle_languages: [] },
     folders: [],
     websites: [],
@@ -857,7 +869,7 @@ function validateSections(input: Record<string, unknown>, at: string, screen: Ho
   if (input.home !== undefined) {
     const h = input.home;
     if (!isObject(h)) return `${at}home: must be an object`;
-    const extra = unknownKey(h, ["title", "show_title", "language"], `${at}home`);
+    const extra = unknownKey(h, ["title", "show_title", "language", "theme", "wallpaper", "wallpaper_blur"], `${at}home`);
     if (extra) return extra;
     if (h.title !== undefined) {
       const problem = checkText(h.title);
@@ -871,6 +883,23 @@ function validateSections(input: Record<string, unknown>, at: string, screen: Ho
     if (h.language !== undefined) {
       if (!(LANGUAGES as readonly unknown[]).includes(h.language)) return `${at}home.language must be one of ${LANGUAGES.join(", ")}`;
       screen.home.language = h.language as Language;
+    }
+    if (h.theme !== undefined) {
+      if (!(THEMES as readonly unknown[]).includes(h.theme)) return `${at}home.theme must be one of ${THEMES.join(", ")}`;
+      screen.home.theme = h.theme as Theme;
+    }
+    if (h.wallpaper !== undefined) {
+      if (h.wallpaper !== null && (typeof h.wallpaper !== "string" || !WALLPAPER_NAME.test(h.wallpaper))) {
+        return `${at}home.wallpaper: must be null or a stored wallpaper's file name`;
+      }
+      screen.home.wallpaper = h.wallpaper;
+    }
+    if (h.wallpaper_blur !== undefined) {
+      const b = h.wallpaper_blur;
+      if (typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > MAX_WALLPAPER_BLUR) {
+        return `${at}home.wallpaper_blur: must be a whole number from 0 to ${MAX_WALLPAPER_BLUR}`;
+      }
+      screen.home.wallpaper_blur = b;
     }
   }
   if (input.discs !== undefined) {

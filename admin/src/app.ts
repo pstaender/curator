@@ -28,6 +28,7 @@ import { Aerial, sourceFor } from "./aerial";
 import { mediaCenterPids } from "./processes";
 import { AERIAL_QUALITIES, type AerialQuality } from "./config";
 import { DEFAULT_HOST, isAllowedHost, isLoopbackAddress, SETTINGS_FILE } from "./settings";
+import { defaultWallpaperDir, pruneWallpapers, readWallpaper, storeWallpaper, WallpaperError } from "./wallpapers";
 import { defaultLibraryDir, MAX_DOS_UPLOAD_BYTES, pruneLibrary, safeFileName, storeUpload, UploadError } from "./emulator-library";
 
 export interface AdminOptions {
@@ -50,6 +51,8 @@ export interface AdminOptions {
   statisticsDir?: string;
   /** Uploaded disk images and ROMs ($XDG_DATA_HOME/curator/emulators/library). */
   libraryDir?: string;
+  /** Uploaded home screen wallpapers ($XDG_DATA_HOME/curator/wallpapers). */
+  wallpaperDir?: string;
   /** The udev rule that takes the remote's power key away from logind. */
   remotePowerRule?: string;
   /** Tests only: the running media centers' pids (default: from /proc). */
@@ -122,6 +125,7 @@ export function createAdminServer(options: AdminOptions) {
   const aerial = new Aerial(options.aerialDir);
   const statisticsDir = options.statisticsDir ?? defaultStatisticsDir();
   const libraryDir = options.libraryDir ?? defaultLibraryDir();
+  const wallpaperDir = options.wallpaperDir ?? defaultWallpaperDir();
   /** Can change while running (Password & PIN → Admin interface). */
   let allowedHosts = options.allowedHosts ?? [];
   const serverSettingsPath = join(options.configDir, SETTINGS_FILE);
@@ -288,6 +292,7 @@ export function createAdminServer(options: AdminOptions) {
             // Downloads / deletes the screensaver videos in the background.
             aerial.sync(v.config.screensaver);
             void pruneLibrary(libraryDir, v.config);
+            void pruneWallpapers(wallpaperDir, v.config).catch((e) => console.warn(`wallpapers: ${(e as Error).message}`));
             return json(result);
           },
           { mutating: true },
@@ -508,6 +513,34 @@ export function createAdminServer(options: AdminOptions) {
           },
           { mutating: true },
         ),
+      },
+
+      "/api/wallpaper": {
+        // Raw picture body (at most 10 MB); the type comes from its magic bytes.
+        POST: api(
+          async (req) => {
+            try {
+              const length = Number(req.headers.get("content-length") ?? "NaN");
+              return json({ file: await storeWallpaper(wallpaperDir, length, req.body) });
+            } catch (e) {
+              if (e instanceof WallpaperError) return json({ error: e.message }, e.status);
+              return json({ error: `The picture could not be stored: ${(e as Error).message}` }, 500);
+            }
+          },
+          { mutating: true },
+        ),
+      },
+
+      "/api/wallpaper/:file": {
+        // A stored wallpaper (preview in the home screen settings).
+        GET: api(async (req) => {
+          const name = (req as Request & { params: { file: string } }).params.file;
+          const wallpaper = await readWallpaper(wallpaperDir, name);
+          if (!wallpaper) return json({ error: "No such wallpaper." }, 404);
+          return new Response(new Blob([new Uint8Array(wallpaper.bytes)]), {
+            headers: { "Content-Type": wallpaper.type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+          });
+        }),
       },
 
       "/api/admin-interface": {

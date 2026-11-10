@@ -8,7 +8,10 @@
       "home": {
         "title": "Family Cinema",
         "show_title": true,
-        "language": "de"
+        "language": "de",
+        "theme": "dark",
+        "wallpaper": null,
+        "wallpaper_blur": 24
       },
       "discs": {
         "enabled": true,
@@ -132,7 +135,8 @@
       "home": {
         "title": "Kids corner",
         "show_title": true,
-        "language": "de"
+        "language": "de",
+        "theme": "light"
       },
       "discs": {
         "enabled": false,

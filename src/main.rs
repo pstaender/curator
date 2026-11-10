@@ -34,10 +34,12 @@ mod stats;
 #[allow(dead_code)]
 mod sites;
 mod store;
+mod theme;
 mod tracks;
 mod ui;
 mod usage;
 mod volume;
+mod wallpaper;
 
 use std::sync::{Arc, Mutex};
 

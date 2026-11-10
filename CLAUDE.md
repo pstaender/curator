@@ -79,6 +79,23 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   design; don't copy any existing product's look.
 - **Title (implemented):** the text in the top-left corner (`home.title`, default
   "curator") can be changed or hidden (`home.show_title`) in the admin interface.
+- **Theme and wallpaper (implemented, per home screen, `home.theme` / `home.wallpaper` /
+  `home.wallpaper_blur`):** dark (default) or light (`src/theme.rs`: the colors are
+  functions, `theme::text()` …, set per frame by `App::paint_background`; games, the picture
+  viewer and the gamepad setup always stay dark; text on the accent color is white,
+  `theme::on`). Wallpaper: uploaded in the admin panel (Home screen tab, `POST
+  /api/wallpaper`, raw body ≤ 10 MiB, type by magic bytes only: JPEG/PNG/WebP/AVIF; stored
+  as `<32 hex>.<ext>` in `$XDG_DATA_HOME/curator/wallpapers/`, never overwritten; preview
+  `GET /api/wallpaper/:file`; unreferenced files older than a day are removed on save,
+  `admin/src/wallpapers.ts`). The media center (`src/wallpaper.rs`, in a thread) cuts it to
+  cover the screen (≤ 4K, EXIF orientation, decode limits), blurs it by `wallpaper_blur`
+  (CSS-like standard deviation in px of a 1080p screen, 0–100, default 0 = sharp; blurred
+  ones are made at ½ size) and makes the tiles' glass copy at ¼ size, blurred twice as much,
+  at least 24 px (`wallpaper::glass_blur`, not configurable). AVIF goes through mpv (`--vo=image`) to a PNG in `$XDG_CACHE_HOME/curator/
+  wallpapers/` once (the `image` crate would need a native AV1 decoder). Tiles, folder rows
+  and menus become frosted glass (`theme::fill_box`: the blurred copy behind the box,
+  tinted, thin edge); a selected row stays solid. A missing or unreadable file: plain
+  background (logged).
 - **Smart search:** one search field covering everything the current profile may use (apps,
   websites, discs, media). Make it typo-tolerant (fuzzy matching) and never let it show
   items the profile isn't allowed to see.
@@ -274,9 +291,9 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   `emulator::snes_auto_state`; restart = `savestate_auto_load` off, the state is replaced at
   the end, battery saves stay. DOS: `keep_saves` on and a private copy exists; restart = a
   fresh copy, which drops the game's saves), otherwise only "Start game".
-  **Watch to the end** (video menu, only with a PIN and a known length): "Watch to the end,
-  then lock" / "Watch from h:mm:ss to the end, then lock" asks for the PIN
-  (`Purpose::WatchToEnd`), then unlocks for the rest of the video + 5 min
+  **Watch to the end** (video menu, with a known length; no PIN needed, decided: it can
+  only be chosen while the time isn't up, and it always ends locked): "Watch to the end,
+  then lock" / "Watch from h:mm:ss to the end, then lock" unlocks for the rest of the video + 5 min
   (`usage::watch_to_end_secs`, so rewinding can't stretch it) and sets
   `ScreenUsage.lock_when_done`: as soon as no video plays any more (end, back, home button,
   crash) the home screen is locked (`Tracker::video_done`, checked in
@@ -364,7 +381,8 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
 - **Player in front:** while mpv/VLC runs, the media center sets its own window to
   `WindowLevel::AlwaysOnBottom` (window managers may open the player behind our fullscreen
   window); when the player exits: `Normal` + `Focus` (`ui::App::keep_player_in_front`).
-- **mpv video output:** `--vo=gpu-next,gpu,sdl,x11`. Xv/VDPAU are skipped: without a usable GPU
+- **mpv video output:** `--vo=gpu-next,gpu,sdl,x11`; `--cursor-autohide=always` (an air mouse
+  never rests, so the default 1 s autohide never hid it), and no cursor over our "Playing…" screen. Xv/VDPAU are skipped: without a usable GPU
   (e.g. over RDP, display `:10`) mpv hung on Xv with a tiny invisible window. VLC gets
   `--no-spdif` (decode the audio; HDMI passthrough failed), `--no-qt-privacy-ask` (no first-run dialog) and deinterlacing always on
   (`--deinterlace=1 --deinterlace-mode=yadif`; disc menus and extras are often interlaced).
@@ -605,6 +623,8 @@ src/
   disc.rs         optical drive + disc detection (ioctl + udev)
   remote.rs       remote read from its input device, calibration (remote.json)
   long_press.rs   long press (OK held) for start options
+  theme.rs        dark / light colors, frosted-glass boxes over the wallpaper
+  wallpaper.rs    wallpaper decoding, cover-crop, blur (AVIF via mpv)
   tracks.rs       a video's audio/subtitle tracks (read with mpv), their labels
   recent.rs       recently played files per folder (recent.json)
   i18n.rs         interface languages (tr!, German table), also used by web/
@@ -649,6 +669,7 @@ admin/            Bun + React admin web interface
   src/emulator-library.ts  uploaded disk images and ROMs
   src/settings.ts port / listen address / allowed Host names (args, env, admin-server.json)
   src/control.ts  control socket client
+  src/wallpapers.ts  uploaded wallpapers: type check, storing, serving, cleanup
   src/aerial.ts   screensaver videos: list, sizes, downloads (apple-root-ca.pem pinned)
   src/processes.ts  running media centers of this user (warning about stray ones)
   src/files.ts    XDG paths, atomic JSON writes

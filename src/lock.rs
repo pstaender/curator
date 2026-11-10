@@ -71,10 +71,6 @@ pub enum Purpose {
         id: String,
         name: String,
     },
-    /// Allow a video to the end (time for its rest + 5 min), then lock.
-    WatchToEnd {
-        name: String,
-    },
 }
 
 /// What the lock screen needs to show.
@@ -127,10 +123,6 @@ impl LockView {
                 tr!("Switch to “{name}”", name = name),
                 tr!("Enter the PIN to switch the home screen. Back: cancel.").into(),
             ),
-            Purpose::WatchToEnd { name } => (
-                tr!("Allow “{name}” to the end", name = name),
-                tr!("Enter the PIN to allow it. Then the media center locks. Back: cancel.").into(),
-            ),
         })
     }
 
@@ -161,7 +153,7 @@ impl LockView {
         {
             return LockAction::Confirmed(purpose);
         }
-        painter.rect_filled(screen, 0.0, Color32::from_rgb(0x0c, 0x0e, 0x14));
+        painter.rect_filled(screen, 0.0, crate::theme::bg());
         let center = screen.center();
         let (title, subtitle) = self.purpose_texts().unwrap_or_else(|| {
             let title = match self.reason {
@@ -174,7 +166,7 @@ impl LockView {
                 limits::reason_text_with(&self.reason, crate::i18n::tr),
             )
         });
-        let color = crate::ui::TEXT;
+        let color = crate::theme::text();
         painter.text(
             Pos2::new(center.x, screen.min.y + 120.0 * s),
             Align2::CENTER_TOP,
@@ -187,7 +179,7 @@ impl LockView {
             Align2::CENTER_TOP,
             subtitle,
             FontId::proportional(30.0 * s),
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
 
         if let Some(selected) = self.unlock_menu {
@@ -199,7 +191,7 @@ impl LockView {
                 Align2::CENTER_CENTER,
                 tr!("A parent can unlock it in the admin panel."),
                 FontId::proportional(30.0 * s),
-                crate::ui::TEXT,
+                crate::theme::text(),
             );
             return LockAction::None;
         }
@@ -269,9 +261,9 @@ impl LockView {
             let x = center.x + (i as f32 - (n as f32 - 1.0) / 2.0) * 44.0 * s;
             let c = Pos2::new(x, dots_y);
             if i < self.entered.len() {
-                painter.circle_filled(c, 12.0 * s, crate::ui::TEXT);
+                painter.circle_filled(c, 12.0 * s, crate::theme::text());
             } else {
-                painter.circle_stroke(c, 12.0 * s, (2.0 * s, crate::ui::TEXT_DIM));
+                painter.circle_stroke(c, 12.0 * s, (2.0 * s, crate::theme::text_dim()));
             }
         }
         let status = if self.checking {
@@ -339,11 +331,15 @@ impl LockView {
             );
             let focused = i == self.focus;
             let base = if i == OK {
-                crate::ui::ACCENT.gamma_multiply(0.55)
+                crate::theme::accent().gamma_multiply(0.55)
             } else {
-                Color32::from_rgb(0x2e, 0x33, 0x45)
+                crate::theme::row()
             };
-            let fill = if focused { crate::ui::ACCENT } else { base };
+            let fill = if focused {
+                crate::theme::accent()
+            } else {
+                base
+            };
             let alpha = if disabled { 0.35 } else { 1.0 };
             painter.rect_filled(
                 rect,
@@ -355,7 +351,7 @@ impl LockView {
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(if i == OK { 30.0 } else { 40.0 } * s),
-                crate::ui::TEXT.gamma_multiply(alpha),
+                crate::theme::on(focused || i == OK).gamma_multiply(alpha),
             );
             if ui
                 .interact(rect, ui.make_persistent_id(("pin-key", i)), Sense::click())

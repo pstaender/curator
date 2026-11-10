@@ -789,6 +789,39 @@ select {
   background: #d63a3a;
 }
 
+/* ---------------------------------------------------------------- wallpaper */
+
+.wallpaper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+
+.wallpaper-preview {
+  width: 192px;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wallpaper-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wallpaper-preview .hint {
+  margin: 0;
+}
+
 /* ---------------------------------------------------------------- website logos */
 
 .logo-preview {

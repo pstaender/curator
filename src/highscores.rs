@@ -205,14 +205,14 @@ impl NameEntry {
             Align2::CENTER_CENTER,
             tr!("New high score: {score}", score = self.score),
             FontId::proportional(56.0 * s),
-            crate::ui::TEXT,
+            crate::theme::text(),
         );
         painter.text(
             Pos2::new(center.x, center.y - 140.0 * s),
             Align2::CENTER_CENTER,
             tr!("Enter your name"),
             FontId::proportional(32.0 * s),
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
         let (w, gap) = (78.0 * s, 14.0 * s);
         let left = center.x - (self.letters.len() as f32 * (w + gap) - gap) / 2.0;
@@ -222,7 +222,7 @@ impl NameEntry {
                 Vec2::new(w, 110.0 * s),
             );
             let fill = if i == self.at {
-                crate::ui::ACCENT
+                crate::theme::accent()
             } else {
                 Color32::from_rgb(0x22, 0x26, 0x34)
             };
@@ -232,7 +232,7 @@ impl NameEntry {
                 Align2::CENTER_CENTER,
                 letter.to_string(),
                 FontId::proportional(60.0 * s),
-                crate::ui::TEXT,
+                crate::theme::text(),
             );
         }
         painter.text(
@@ -240,7 +240,7 @@ impl NameEntry {
             Align2::CENTER_CENTER,
             tr!("Up / down: letter · left / right: position · OK: done"),
             FontId::proportional(26.0 * s),
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
     }
 }
@@ -254,7 +254,7 @@ pub fn paint_list(painter: &egui::Painter, screen: Rect, s: f32, title: &str, li
         Align2::CENTER_CENTER,
         title,
         FontId::proportional(60.0 * s),
-        crate::ui::TEXT,
+        crate::theme::text(),
     );
     if list.is_empty() {
         painter.text(
@@ -262,7 +262,7 @@ pub fn paint_list(painter: &egui::Painter, screen: Rect, s: f32, title: &str, li
             Align2::CENTER_CENTER,
             tr!("No high scores yet"),
             FontId::proportional(34.0 * s),
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
     }
     let font = FontId::proportional(38.0 * s);
@@ -271,7 +271,7 @@ pub fn paint_list(painter: &egui::Painter, screen: Rect, s: f32, title: &str, li
         let color = if i == 0 {
             Color32::from_rgb(0xff, 0xe0, 0x6a)
         } else {
-            crate::ui::TEXT
+            crate::theme::text()
         };
         let at = |dx: f32| Pos2::new(center.x + dx * s, y);
         painter.text(
@@ -300,7 +300,7 @@ pub fn paint_list(painter: &egui::Painter, screen: Rect, s: f32, title: &str, li
             Align2::RIGHT_CENTER,
             &entry.date,
             FontId::proportional(26.0 * s),
-            crate::ui::TEXT_DIM,
+            crate::theme::text_dim(),
         );
     }
     painter.text(
@@ -308,7 +308,7 @@ pub fn paint_list(painter: &egui::Painter, screen: Rect, s: f32, title: &str, li
         Align2::CENTER_CENTER,
         tr!("OK or back: continue"),
         FontId::proportional(26.0 * s),
-        crate::ui::TEXT_DIM,
+        crate::theme::text_dim(),
     );
 }
 
