@@ -148,6 +148,8 @@ export interface HomeSettings {
   wallpaper: string | null;
   /** Blur of the wallpaper in pixels at 1080p (0-100); the tiles blur it twice as much, at least 24. */
   wallpaper_blur: number;
+  /** Search button on the TV's home screen (file and folder names of this home screen's folders). */
+  search: boolean;
 }
 
 export const THEMES = ["dark", "light"] as const;
@@ -327,7 +329,7 @@ export function newHomeScreen(id: string, name: string): HomeScreen {
     id,
     name,
     default: false,
-    home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 },
+    home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0, search: false },
     discs: { enabled: true, allow_disc_menu: true, audio_languages: [], subtitle_languages: [] },
     folders: [],
     websites: [],
@@ -869,7 +871,7 @@ function validateSections(input: Record<string, unknown>, at: string, screen: Ho
   if (input.home !== undefined) {
     const h = input.home;
     if (!isObject(h)) return `${at}home: must be an object`;
-    const extra = unknownKey(h, ["title", "show_title", "language", "theme", "wallpaper", "wallpaper_blur"], `${at}home`);
+    const extra = unknownKey(h, ["title", "show_title", "language", "theme", "wallpaper", "wallpaper_blur", "search"], `${at}home`);
     if (extra) return extra;
     if (h.title !== undefined) {
       const problem = checkText(h.title);
@@ -900,6 +902,10 @@ function validateSections(input: Record<string, unknown>, at: string, screen: Ho
         return `${at}home.wallpaper_blur: must be a whole number from 0 to ${MAX_WALLPAPER_BLUR}`;
       }
       screen.home.wallpaper_blur = b;
+    }
+    if (h.search !== undefined) {
+      if (typeof h.search !== "boolean") return `${at}home.search: must be true or false`;
+      screen.home.search = h.search;
     }
   }
   if (input.discs !== undefined) {

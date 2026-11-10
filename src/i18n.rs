@@ -315,6 +315,20 @@ const DE: &[(&str, &str)] = &[
         "Enter: open     Hold Enter on a video: options     Esc / Backspace: back",
         "Enter: öffnen     Enter halten bei einem Video: Optionen     Esc / Rücktaste: zurück",
     ),
+    // Search
+    ("Search", "Suche"),
+    ("Type to search", "Zum Suchen tippen"),
+    ("Space", "Leerzeichen"),
+    ("Clear", "Löschen"),
+    (
+        "Find files and folders by name",
+        "Dateien und Ordner nach Namen finden",
+    ),
+    (
+        "The search is being prepared…",
+        "Die Suche wird vorbereitet …",
+    ),
+    ("Nothing found", "Nichts gefunden"),
     // Start options (long press)
     ("Subtitles", "Untertitel"),
     ("Audio", "Ton"),

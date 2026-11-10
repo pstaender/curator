@@ -42,6 +42,7 @@ import {
 } from "../config";
 import { summarize, type UsageEntry } from "../usage-summary";
 import { ICONS } from "./icons";
+import type { SearchStatus } from "../app";
 
 // ---------------------------------------------------------------------------
 // API
@@ -241,6 +242,8 @@ type Status = {
   usedWeekSecs?: number;
   unlockedUntil?: number | null;
   remote?: { devices: string[]; calibrated: boolean; buttons: Record<string, string> } | null;
+  /** The search index of `homeScreen`; missing from older media centers. */
+  search?: SearchStatus | null;
 };
 
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
@@ -399,6 +402,14 @@ function SettingsPage({ onLogout }: { onLogout: () => void }) {
       content = (
         <>
           <HomeTab config={screen} setConfig={setScreen} />
+          <SearchCard
+            config={screen}
+            setConfig={setScreen}
+            savedOn={!!savedConfig?.home_screens.find((s) => s.id === screen.id)?.home.search}
+            status={screenIsSaved && status?.homeScreen === screen.id ? (status.search ?? null) : null}
+            reload={loadStatus}
+            setNotice={setNotice}
+          />
           <RestartCard status={status} reload={loadStatus} setNotice={setNotice} />
         </>
       );
@@ -703,6 +714,65 @@ function HomeTab({ config, setConfig }: ScreenProps) {
         <small className="hint">Colors of the home screen on the TV.</small>
       </label>
       <WallpaperField config={config} setConfig={setConfig} />
+    </section>
+  );
+}
+
+/** "Index: 12,345 files and folders in 3 of 3 folders, built today 10:42" and the like. */
+export function searchStatusText(s: SearchStatus, now = new Date()): string {
+  if (s.building) return "Building the index…";
+  if (s.builtAt === null || s.indexedFolders === 0) return "No index yet.";
+  const built = new Date(s.builtAt * 1000);
+  const time = built.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const when =
+    built.getTime() >= dayStart
+      ? `today ${time}`
+      : built.getTime() >= dayStart - 86_400_000
+        ? `yesterday ${time}`
+        : `${built.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} ${time}`;
+  const what = s.entries === 1 ? "file or folder" : "files and folders";
+  return `Index: ${s.entries.toLocaleString("en-US")} ${what} in ${s.indexedFolders} of ${s.folders} folder${s.folders === 1 ? "" : "s"}, built ${when}`;
+}
+
+/** The TV's search: on/off (saved with the settings) and its index (at once, over the control socket). */
+function SearchCard(props: ScreenProps & { savedOn: boolean; status: SearchStatus | null; reload: () => void; setNotice: (n: Notice) => void }) {
+  const { config, setConfig, status } = props;
+  const [busy, setBusy] = useState(false);
+  const reindex = async () => {
+    setBusy(true);
+    try {
+      await api("POST", "/api/search/reindex");
+      props.setNotice({ kind: "ok", text: "The TV rebuilds the search index now." });
+      setTimeout(props.reload, 1000);
+    } catch (e) {
+      props.setNotice({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card">
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={config.home.search}
+          onChange={(e) => setConfig({ ...config, home: { ...config.home, search: e.target.checked } })}
+        />
+        <span>
+          Search
+          <small>
+            A search button at the top right of the TV's home screen finds files and folders in this home screen's folders by
+            name (all words, any order, upper/lower case doesn't matter). The TV keeps an index of the names; it is rebuilt
+            when folders change, once a day, and with the button below.
+          </small>
+        </span>
+      </label>
+      <button onClick={reindex} disabled={busy || !props.savedOn} style={{ marginTop: 6 }}>
+        <Icon name="refresh" size={18} /> {busy ? "Starting…" : "Rebuild the search index"}
+      </button>
+      {!props.savedOn && config.home.search && <small className="hint">Available after "Save and apply".</small>}
+      {props.savedOn && status?.enabled && <small className="hint">{searchStatusText(status)}</small>}
     </section>
   );
 }

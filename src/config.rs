@@ -592,6 +592,9 @@ pub struct HomeSettings {
     /// Blur of the wallpaper, in pixels of a 1080p screen (0 … `MAX_WALLPAPER_BLUR`); the
     /// tiles blur it twice as much, at least 24 (`wallpaper::glass_blur`).
     pub wallpaper_blur: u32,
+    /// Search button on the home screen (file and folder names of this home screen's
+    /// folders, from an index the media center builds: `search.rs`).
+    pub search: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -628,6 +631,7 @@ impl Default for HomeSettings {
             theme: Theme::Dark,
             wallpaper: None,
             wallpaper_blur: 0,
+            search: false,
         }
     }
 }
@@ -1170,13 +1174,17 @@ fn validate_screen(screen: &HomeScreen) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_id_and_name(id: &str, name: &str) -> Result<(), String> {
-    let id_ok = (1..=40).contains(&id.len())
+/// Ids of folders, websites, …: lowercase letters, digits and `-` (not first), ≤ 40.
+pub fn is_valid_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
         && id
             .bytes()
             .enumerate()
-            .all(|(i, b)| b.is_ascii_lowercase() || b.is_ascii_digit() || (b == b'-' && i > 0));
-    if !id_ok {
+            .all(|(i, b)| b.is_ascii_lowercase() || b.is_ascii_digit() || (b == b'-' && i > 0))
+}
+
+fn validate_id_and_name(id: &str, name: &str) -> Result<(), String> {
+    if !is_valid_id(id) {
         return Err(format!(
             "id \"{id}\" must be lowercase letters, digits and -"
         ));
@@ -1661,6 +1669,9 @@ mod tests {
     fn rejects_bad_configs() {
         for bad in [
             r#"{"version":1,"home":{"theme":"blue"}}"#,
+            r#"{"version":1,"home":{"search":"yes"}}"#,
+            r#"{"version":1,"home":{"search":1}}"#,
+            r#"{"version":1,"home":{"search":null}}"#,
             r#"{"version":1,"home":{"theme":1}}"#,
             r#"{"version":1,"home":{"wallpaper":"../a.jpg"}}"#,
             r#"{"version":1,"home":{"wallpaper":"abc.jpg"}}"#,

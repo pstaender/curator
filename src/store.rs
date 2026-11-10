@@ -128,6 +128,11 @@ pub fn wallpapers_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("wallpapers"))
 }
 
+/// `$XDG_CACHE_HOME/curator/search`: the search indexes (`search.rs`), one file per folder.
+pub fn search_index_dir() -> Option<PathBuf> {
+    Some(dirs::cache_dir()?.join(APP).join("search"))
+}
+
 /// `$XDG_CACHE_HOME/curator/wallpapers`: AVIF wallpapers turned into PNG (`wallpaper.rs`).
 pub fn wallpaper_cache_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join(APP).join("wallpapers"))

@@ -11,7 +11,8 @@
         "language": "de",
         "theme": "dark",
         "wallpaper": null,
-        "wallpaper_blur": 24
+        "wallpaper_blur": 24,
+        "search": true
       },
       "discs": {
         "enabled": true,

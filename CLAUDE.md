@@ -96,9 +96,24 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   and menus become frosted glass (`theme::fill_box`: the blurred copy behind the box,
   tinted, thin edge); a selected row stays solid. A missing or unreadable file: plain
   background (logged).
-- **Smart search:** one search field covering everything the current profile may use (apps,
-  websites, discs, media). Make it typo-tolerant (fuzzy matching) and never let it show
-  items the profile isn't allowed to see.
+- **Search (implemented, v1: file and folder names, `home.search`, per home screen, off by
+  default; admin: Home screen tab, with "Rebuild the search index"):** a magnifier button
+  left of the other round buttons opens `Screen::Search`: an on-screen keyboard (7 × 6
+  characters a–z äöüß 0–9, then Space / ⌫ / Clear; remote, gamepad, mouse) and typing on a
+  keyboard (Space types, Backspace deletes, Back with nothing typed leaves); results on the
+  right. Matching (`src/search.rs`): case-insensitive, every word somewhere in folder name +
+  subfolders + name, any order; entries with all words in their own name first, at most 200.
+  Only this home screen's folders (that are available). Opening: a folder in the browser,
+  a file from its folder (checked again with `Browse::open`; videos ask resume etc.); back
+  returns to the search (`Browse::search`). **Index:** per folder, only names, built in a
+  background thread with the browser's rules (`library::list`: filter, no hidden names,
+  symlinks only inside, each real folder entered once, ≤ 300 000 names, depth ≤ 40) into
+  `$XDG_CACHE_HOME/curator/search/<folder id>.json`; `App::sync_search` every 10 s compares
+  the config (folders of all home screens with search on) by path + filter: new or changed
+  folders, indexes older than a day, and `reindex` on the control socket (admin
+  `POST /api/search/reindex`) rebuild; gone folders' files are deleted; an unreadable folder
+  is tried again after 5 min. `status` reports `search` for the admin panel. (~180 000
+  names: 10 s to build, 12 ms per search.) Later: apps, websites, discs; typo tolerance.
 - **Home screens (implemented, config version 2, `home_screens`):** like profiles: each has
   a short name, its own home settings, discs, folders, websites, games and time limits.
   Shared: PIN, screensaver, statistics, remote. Exactly one is the default (★). Folder and
@@ -629,6 +644,7 @@ src/
   recent.rs       recently played files per folder (recent.json)
   i18n.rs         interface languages (tr!, German table), also used by web/
   library.rs      read-only folder browsing (media filters, confinement to the folder)
+  search.rs       search: name index per folder (background), matching
   sites.rs        website rules (allowed pages, always-blocked addresses); also used by web/
   pictures.rs     picture decoding for the built-in viewer
   audio.rs        built-in music player (windowless mpv controlled over IPC)

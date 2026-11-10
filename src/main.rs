@@ -28,6 +28,7 @@ mod recent;
 mod remote;
 mod resume;
 mod screensaver;
+mod search;
 mod sound;
 mod stats;
 // Parts of it are only used by the browser window (web/, includes this file).
@@ -104,6 +105,7 @@ fn main() -> eframe::Result {
             let ctx = cc.egui_ctx.clone();
             let remote_devices = remote::spawn(remote_tx, pads_tx, move || ctx.request_repaint());
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+            let search: search::Shared = Arc::default();
             if let Some(path) = config_path {
                 let ctx = cc.egui_ctx.clone();
                 control::spawn_server(
@@ -114,6 +116,7 @@ fn main() -> eframe::Result {
                         tracker: tracker.clone(),
                         remote_devices,
                         ui_requests: ui_tx,
+                        search: search.clone(),
                     },
                     move || ctx.request_repaint(),
                 );
@@ -127,6 +130,7 @@ fn main() -> eframe::Result {
                     pads: pads_rx,
                     requests: ui_rx,
                 },
+                search,
             )))
         }),
     )

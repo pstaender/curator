@@ -146,16 +146,17 @@ test("parental settings", () => {
 
 test("home title", () => {
   const v = validateConfig(example);
-  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "Family Cinema", show_title: true, language: "de", theme: "dark", wallpaper: null, wallpaper_blur: 24 });
+  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "Family Cinema", show_title: true, language: "de", theme: "dark", wallpaper: null, wallpaper_blur: 24, search: true });
   expect(v.ok && v.config.home_screens[1]!.home.theme).toBe("light");
+  expect(v.ok && v.config.home_screens[1]!.home.search).toBe(false);
   const w = validateConfig({ version: 1, home: { show_title: false } });
-  expect(w.ok && w.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: false, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 });
+  expect(w.ok && w.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: false, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0, search: false });
 });
 
 test("theme and wallpaper", () => {
   const wallpaper = `${"0123456789abcdef".repeat(2)}.avif`;
   const v = validateConfig({ version: 1, home: { theme: "light", wallpaper, wallpaper_blur: 0 } });
-  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: true, language: "auto", theme: "light", wallpaper, wallpaper_blur: 0 });
+  expect(v.ok && v.config.home_screens[0]!.home).toEqual({ title: "curator", show_title: true, language: "auto", theme: "light", wallpaper, wallpaper_blur: 0, search: false });
   // What was validated comes back the same.
   const again = v.ok && validateConfig(JSON.parse(JSON.stringify(v.config)));
   expect(again && again.ok && again.config).toEqual(v.ok && v.config);
@@ -240,6 +241,9 @@ const BAD: unknown[] = [
   { version: 1, home: { wallpaper_blur: 2.5 } },
   { version: 1, home: { wallpaper_blur: "10" } },
   { version: 1, home: { wallpaper_blur: null } },
+  { version: 1, home: { search: "yes" } },
+  { version: 1, home: { search: 1 } },
+  { version: 1, home: { search: null } },
   { version: 1, parental: { pin_hash: "1234" } },
   { version: 1, parental: { pin_hash: "$argon2id$x", pin_length: 3 } },
   { version: 1, parental: { pin_hash: "$argon2id$x", pin_length: 9 } },

@@ -151,11 +151,15 @@ enum Screen {
     SwitchHome {
         selected: usize,
     },
+    /// Searching the folders' file and folder names (`search.rs`).
+    Search(Box<SearchView>),
 }
 
 /// The round buttons at the top right of the home screen ("up" from the top row).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TopButton {
+    /// Search (only when switched on for the home screen).
+    Search,
     /// Switch the home screen (only with more than one).
     Screens,
     Exit,
@@ -207,6 +211,8 @@ struct Browse {
     /// Index into `entries`, then `recent`.
     selected: usize,
     error: Option<String>,
+    /// Opened from the search: back returns there.
+    search: Option<Box<SearchView>>,
 }
 
 /// A recently played file, checked again when the folder page opens.
@@ -401,6 +407,98 @@ impl Browse {
             recent,
             selected,
             error,
+            search: None,
+        }
+    }
+}
+
+/// The search screen: what is typed, the on-screen keyboard (for remotes and gamepads; a
+/// keyboard types directly) and the found files and folders.
+#[derive(Clone)]
+struct SearchView {
+    query: String,
+    focus: SearchFocus,
+    hits: Vec<crate::search::Hit>,
+    /// The query and index generation `hits` belong to.
+    searched: Option<(String, u64)>,
+    /// First result shown (scrolling).
+    first: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchFocus {
+    /// Row and column of the on-screen keyboard.
+    Key(usize, usize),
+    Hit(usize),
+}
+
+/// A key of the on-screen keyboard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyCap {
+    Char(char),
+    Space,
+    Delete,
+    Clear,
+}
+
+const KEYBOARD_COLUMNS: usize = 7;
+const KEYBOARD_CHARS: &str = "abcdefghijklmnopqrstuvwxyzäöüß1234567890";
+/// The last row: space, delete, clear with their widths in columns.
+const KEYBOARD_LAST_ROW: [(KeyCap, usize); 3] =
+    [(KeyCap::Space, 3), (KeyCap::Delete, 2), (KeyCap::Clear, 2)];
+const MAX_QUERY_CHARS: usize = 60;
+
+/// The keyboard's rows: characters 7 per row, then the last row.
+fn keyboard_rows() -> Vec<Vec<(KeyCap, usize)>> {
+    let chars: Vec<char> = KEYBOARD_CHARS.chars().collect();
+    let mut rows: Vec<Vec<(KeyCap, usize)>> = chars
+        .chunks(KEYBOARD_COLUMNS)
+        .map(|row| row.iter().map(|c| (KeyCap::Char(*c), 1)).collect())
+        .collect();
+    rows.push(KEYBOARD_LAST_ROW.to_vec());
+    rows
+}
+
+/// Moving up/down between rows keeps the column (by position, the last row has wide keys).
+fn key_column_to(rows: &[Vec<(KeyCap, usize)>], from: (usize, usize), to_row: usize) -> usize {
+    let start: usize = rows[from.0][..from.1].iter().map(|(_, w)| w).sum();
+    let mut x = 0;
+    for (i, (_, w)) in rows[to_row].iter().enumerate() {
+        if start < x + w {
+            return i;
+        }
+        x += w;
+    }
+    rows[to_row].len() - 1
+}
+
+impl SearchView {
+    fn new() -> Self {
+        Self {
+            query: String::new(),
+            focus: SearchFocus::Key(0, 0),
+            hits: Vec::new(),
+            searched: None,
+            first: 0,
+        }
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars().filter(|c| !c.is_control()) {
+            if self.query.chars().count() < MAX_QUERY_CHARS {
+                self.query.push(c);
+            }
+        }
+    }
+
+    fn press(&mut self, cap: KeyCap) {
+        match cap {
+            KeyCap::Char(c) => self.type_text(&c.to_string()),
+            KeyCap::Space => self.type_text(" "),
+            KeyCap::Delete => {
+                self.query.pop();
+            }
+            KeyCap::Clear => self.query.clear(),
         }
     }
 }
@@ -757,6 +855,10 @@ pub struct App {
     /// A long press opened a menu: it takes no OK until that press is let go.
     wait_release: bool,
     wallpaper: WallpaperState,
+    /// Search indexes (built in the background) and when they were last checked against
+    /// the config.
+    indexer: crate::search::Indexer,
+    search_synced: Option<Instant>,
 }
 
 impl App {
@@ -765,7 +867,10 @@ impl App {
         config: SharedConfig,
         tracker: SharedTracker,
         inputs: Inputs,
+        search: crate::search::Shared,
     ) -> Self {
+        let repaint = ctx.clone();
+        let indexer = crate::search::Indexer::spawn(search, move || repaint.request_repaint());
         let (drives_tx, drives_rx) = mpsc::channel();
         let repaint = ctx.clone();
         disc::spawn_watcher(Duration::from_secs(2), drives_tx, move || {
@@ -853,6 +958,8 @@ impl App {
             hold: None,
             wait_release: false,
             wallpaper: WallpaperState::default(),
+            indexer,
+            search_synced: None,
         }
     }
 
@@ -2050,6 +2157,13 @@ impl App {
     }
 
     fn poll_background(&mut self) {
+        // Search indexes: built for new or changed folders (checked every few seconds).
+        if self
+            .search_synced
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+        {
+            self.sync_search(false);
+        }
         while let Ok(drives) = self.drives_rx.try_recv() {
             self.drives = drives;
             // The disc was taken out (or the tray opened) while it plays: the player would
@@ -2714,10 +2828,12 @@ impl App {
             .size();
         let box_size = size + Vec2::new(44.0 * s, 22.0 * s);
         let (config, _) = self.config();
-        // Lock (always), exit (if power off is allowed), home screens (with more than one).
+        // Lock (always), exit (if power off is allowed), home screens (with more than one),
+        // search (if on).
         let buttons = 1.0
             + f32::from(u8::from(config.power.enabled))
-            + f32::from(u8::from(config.screens.len() > 1));
+            + f32::from(u8::from(config.screens.len() > 1))
+            + f32::from(u8::from(config.home.search));
         let rect = Rect::from_min_size(
             Pos2::new(
                 // Left of the round buttons (margin 80, 76 wide, 24 apart).
@@ -3419,9 +3535,31 @@ impl App {
         }
     }
 
+    /// Bring the search indexes in line with the config: the folders of every home screen
+    /// with search on. `force`: build them all again (admin panel).
+    fn sync_search(&mut self, force: bool) {
+        self.search_synced = Some(Instant::now());
+        let wanted: Vec<(String, crate::search::Signature)> = {
+            let state = self.config.lock().unwrap_or_else(|p| p.into_inner());
+            state
+                .config
+                .home_screens
+                .iter()
+                .filter(|s| s.home.search)
+                .flat_map(|s| s.folders.iter())
+                .map(|f| (f.id.clone(), f.into()))
+                .collect()
+        };
+        self.indexer.sync(&wanted, force);
+    }
+
     /// What the admin panel asked for.
     fn handle_requests(&mut self) {
         let requests: Vec<UiRequest> = self.inputs.requests.try_iter().collect();
+        if requests.contains(&UiRequest::Reindex) {
+            log::info!("rebuilding the search indexes (admin panel)");
+            self.sync_search(true);
+        }
         if requests.contains(&UiRequest::Restart) {
             self.restart();
         }
@@ -3667,6 +3805,7 @@ impl eframe::App for App {
             Screen::Picture(_) => self.picture_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Music(_) => self.music_screen(ui, &painter, screen_rect, s, &keys),
             Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, &keys),
+            Screen::Search(_) => self.search_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Bricks(_) => self.bricks_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Blocks(_) => self.blocks_screen(ui, &painter, screen_rect, s, &keys, nav),
@@ -3730,6 +3869,7 @@ impl App {
         let has_pin = config.parental.pin_hash.is_some();
         let several = config.screens.len() > 1;
         let buttons: Vec<TopButton> = [
+            config.home.search.then_some(TopButton::Search),
             several.then_some(TopButton::Screens),
             config.power.enabled.then_some(TopButton::Exit),
             Some(TopButton::Lock),
@@ -3953,6 +4093,23 @@ impl App {
                 Vec2::splat(size),
             )
         };
+        // Search: the leftmost.
+        if config.home.search {
+            let steps = 1 + config.power.enabled as u8 + several as u8;
+            let rect = button((size + 24.0 * s) * steps as f32);
+            let response =
+                ui.interact(rect, ui.make_persistent_id("search-button"), Sense::click());
+            let focused = home && (self.top_focus == Some(TopButton::Search) || response.hovered());
+            paint_search_button(ui.painter(), rect, focused, s);
+            if home
+                && (response.clicked() || (self.top_focus == Some(TopButton::Search) && keys.enter))
+            {
+                self.top_focus = None;
+                self.screen = Screen::Search(Box::new(SearchView::new()));
+                self.ctx.request_repaint();
+                return;
+            }
+        }
         // Home screens: left of the exit button.
         if several {
             let rect = button((size + 24.0 * s) * (1 + config.power.enabled as u8) as f32);
@@ -4154,6 +4311,7 @@ impl App {
             | Screen::Bricks(_)
             | Screen::Blocks(_)
             | Screen::Dodger(_)
+            | Screen::Search(_)
             | Screen::VideoChoose(_) => {}
             Screen::EmulatorChoose {
                 emulator,
@@ -4670,6 +4828,10 @@ impl App {
 
         if go_back {
             self.hold = None; // a press in this folder must not open something in the next
+            if let Some(search) = b.search.take() {
+                self.screen = Screen::Search(search);
+                return;
+            }
             match b.sub.pop() {
                 None => return, // leave the folder: home screen
                 Some(last) => b = Browse::open(folder, b.sub, Some(&last)),
@@ -4679,7 +4841,8 @@ impl App {
         {
             // Open it from its own folder, so "back" and next/previous track work there.
             let item = item.clone();
-            let target = Browse::open(folder, item.sub, Some(&item.entry.name));
+            let mut target = Browse::open(folder, item.sub, Some(&item.entry.name));
+            target.search = b.search.take();
             let entry = target
                 .entries
                 .iter()
@@ -4696,7 +4859,9 @@ impl App {
             if entry.kind == EntryKind::Folder {
                 let mut sub = b.sub.clone();
                 sub.push(entry.name);
+                let search = b.search.take();
                 b = Browse::open(folder, sub, None);
+                b.search = search;
             } else if long {
                 self.video_options(b, entry);
                 return;
@@ -5220,6 +5385,388 @@ impl App {
     }
 }
 
+impl App {
+    fn search_screen(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        s: f32,
+        keys: &Keys,
+    ) {
+        let Screen::Search(mut view) = std::mem::replace(&mut self.screen, Screen::Home) else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let (config, _) = self.config();
+        if !config.home.search {
+            return; // switched off in the meantime: home screen
+        }
+        let rows = keyboard_rows();
+        let margin = 80.0 * s;
+
+        // Typing on a keyboard (Space types a space instead of pressing the focused key;
+        // Backspace deletes while there is something to delete).
+        let (typed, space, backspace) = ctx.input(|i| {
+            let typed: String = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Text(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            (
+                typed,
+                i.key_pressed(Key::Space),
+                i.key_pressed(Key::Backspace),
+            )
+        });
+        view.type_text(&typed);
+        let mut enter = keys.enter && !space;
+        let deleting = backspace && !view.query.is_empty();
+        if deleting {
+            view.query.pop();
+        }
+
+        // Results for the current query (again when an index changed).
+        let (indexes, generation, building) = {
+            let state = self
+                .indexer
+                .shared
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let ids: Vec<&String> = config.folders.iter().map(|f| &f.id).collect();
+            (
+                state.indexes.clone(),
+                state.generation,
+                ids.iter().any(|id| state.pending.contains(*id)),
+            )
+        };
+        if view.searched.as_ref() != Some(&(view.query.clone(), generation)) {
+            let folders: Vec<(String, String)> = config
+                .folders
+                .iter()
+                .filter(|f| self.folder_ok.get(&f.id).copied().unwrap_or(false))
+                .map(|f| (f.id.clone(), f.name.clone()))
+                .collect();
+            view.hits = crate::search::search(&indexes, &folders, &view.query);
+            view.searched = Some((view.query.clone(), generation));
+            view.first = 0;
+            if let SearchFocus::Hit(i) = view.focus {
+                view.focus = match view.hits.len() {
+                    0 => SearchFocus::Key(0, KEYBOARD_COLUMNS - 1),
+                    n => SearchFocus::Hit(i.min(n - 1)),
+                };
+            }
+        }
+        if building {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+
+        // Layout: keyboard on the left, results on the right.
+        let key = 78.0 * s;
+        let gap = 10.0 * s;
+        let pad_top = 250.0 * s;
+        let pad_width = KEYBOARD_COLUMNS as f32 * key + (KEYBOARD_COLUMNS - 1) as f32 * gap;
+        let list_left = margin + pad_width + 60.0 * s;
+        let row_h = 74.0 * s;
+        let list_top = 150.0 * s;
+        let visible =
+            (((screen_rect.height() - list_top - 90.0 * s) / row_h).floor() as usize).max(1);
+
+        // Navigation
+        match view.focus {
+            SearchFocus::Key(r, c) => {
+                let (mut r, mut c) = (r.min(rows.len() - 1), c);
+                c = c.min(rows[r].len() - 1);
+                if keys.up && r > 0 {
+                    c = key_column_to(&rows, (r, c), r - 1);
+                    r -= 1;
+                } else if keys.down && r + 1 < rows.len() {
+                    c = key_column_to(&rows, (r, c), r + 1);
+                    r += 1;
+                } else if keys.left && c > 0 {
+                    c -= 1;
+                } else if keys.right && c + 1 < rows[r].len() {
+                    c += 1;
+                } else if keys.right && !view.hits.is_empty() {
+                    view.focus = SearchFocus::Hit(view.first);
+                }
+                if matches!(view.focus, SearchFocus::Key(..)) {
+                    view.focus = SearchFocus::Key(r, c);
+                }
+            }
+            SearchFocus::Hit(i) => {
+                let n = view.hits.len();
+                let mut i = i;
+                if keys.up {
+                    i = i.saturating_sub(1);
+                }
+                if keys.down {
+                    i = (i + 1).min(n.saturating_sub(1));
+                }
+                if keys.page_up {
+                    i = i.saturating_sub(visible);
+                }
+                if keys.page_down {
+                    i = (i + visible).min(n.saturating_sub(1));
+                }
+                view.focus = if keys.left || n == 0 {
+                    SearchFocus::Key(0, KEYBOARD_COLUMNS - 1)
+                } else {
+                    SearchFocus::Hit(i)
+                };
+            }
+        }
+        let wheel: f32 = ctx.input(|i| {
+            i.events
+                .iter()
+                .map(|e| match e {
+                    egui::Event::MouseWheel { delta, .. } => delta.y,
+                    _ => 0.0,
+                })
+                .sum()
+        });
+        if wheel > 0.0 {
+            view.first = view.first.saturating_sub(1);
+        } else if wheel < 0.0 && view.first + visible < view.hits.len() {
+            view.first += 1;
+        }
+        if let SearchFocus::Hit(i) = view.focus {
+            if i < view.first {
+                view.first = i;
+            } else if i >= view.first + visible {
+                view.first = i + 1 - visible;
+            }
+        }
+
+        // Header and what is typed
+        let (back_rect, back_response) = back_button(ui, screen_rect, s);
+        paint_back_button(painter, back_rect, back_response.hovered(), s);
+        let title_x = back_rect.max.x - screen_rect.min.x + 30.0 * s;
+        painter.text(
+            screen_rect.min + Vec2::new(title_x, 56.0 * s),
+            Align2::LEFT_TOP,
+            tr!("Search"),
+            FontId::proportional(42.0 * s),
+            theme::text(),
+        );
+        let field = Rect::from_min_size(
+            screen_rect.min + Vec2::new(margin, list_top),
+            Vec2::new(pad_width, 72.0 * s),
+        );
+        theme::fill_box(
+            painter,
+            field,
+            CornerRadius::same((14.0 * s) as u8),
+            theme::tile(),
+        );
+        let font = FontId::proportional(32.0 * s);
+        let blink = (ctx.input(|i| i.time) * 2.0) as i64 % 2 == 0;
+        ctx.request_repaint_after(Duration::from_millis(500));
+        let (shown, color) = if view.query.is_empty() {
+            (tr!("Type to search").to_string(), theme::text_dim())
+        } else {
+            let cursor = if blink { "|" } else { " " };
+            (format!("{}{cursor}", view.query), theme::text())
+        };
+        painter.text(
+            Pos2::new(field.min.x + 24.0 * s, field.center().y),
+            Align2::LEFT_CENTER,
+            fit_text(painter, &shown, &font, field.width() - 48.0 * s),
+            font,
+            color,
+        );
+
+        // The on-screen keyboard
+        let mut pressed = None;
+        for (r, row) in rows.iter().enumerate() {
+            let mut col_x = 0usize;
+            for (c, (cap, width)) in row.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    screen_rect.min
+                        + Vec2::new(
+                            margin + col_x as f32 * (key + gap),
+                            pad_top + r as f32 * (key + gap),
+                        ),
+                    Vec2::new(*width as f32 * key + (*width - 1) as f32 * gap, key),
+                );
+                col_x += width;
+                let focused = view.focus == SearchFocus::Key(r, c);
+                theme::fill_box(
+                    painter,
+                    rect,
+                    CornerRadius::same((12.0 * s) as u8),
+                    if focused {
+                        theme::accent()
+                    } else {
+                        theme::tile()
+                    },
+                );
+                let label = match cap {
+                    KeyCap::Char(ch) => ch.to_string(),
+                    KeyCap::Space => tr!("Space").into(),
+                    KeyCap::Delete => "⌫".into(),
+                    KeyCap::Clear => tr!("Clear").into(),
+                };
+                let size = if matches!(cap, KeyCap::Char(_)) {
+                    34.0
+                } else {
+                    26.0
+                };
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(size * s),
+                    theme::on(focused),
+                );
+                let id = ui.make_persistent_id(("search-key", r, c));
+                if ui.interact(rect, id, Sense::click()).clicked() && !self.just_opened() {
+                    view.focus = SearchFocus::Key(r, c);
+                    pressed = Some(*cap);
+                }
+            }
+        }
+
+        // Results
+        let list_width = screen_rect.width() - list_left - margin;
+        let mut open = None;
+        if view.hits.is_empty() {
+            let text = if view.query.trim().is_empty() {
+                tr!("Find files and folders by name")
+            } else if building && indexes.is_empty() {
+                tr!("The search is being prepared…")
+            } else {
+                tr!("Nothing found")
+            };
+            painter.text(
+                screen_rect.min + Vec2::new(list_left, list_top + 30.0 * s),
+                Align2::LEFT_TOP,
+                text,
+                FontId::proportional(30.0 * s),
+                theme::text_dim(),
+            );
+        }
+        for (i, hit) in view.hits.iter().enumerate().skip(view.first).take(visible) {
+            let rect = Rect::from_min_size(
+                screen_rect.min + Vec2::new(list_left, list_top + (i - view.first) as f32 * row_h),
+                Vec2::new(list_width, row_h - 10.0 * s),
+            );
+            let focused = view.focus == SearchFocus::Hit(i);
+            theme::fill_box(
+                painter,
+                rect,
+                CornerRadius::same((12.0 * s) as u8),
+                if focused {
+                    theme::accent()
+                } else {
+                    theme::tile()
+                },
+            );
+            paint_entry_icon(
+                painter,
+                hit.kind.into(),
+                Pos2::new(rect.min.x + 40.0 * s, rect.center().y),
+                18.0 * s,
+            );
+            let folder = config
+                .folders
+                .iter()
+                .find(|f| f.id == hit.folder_id)
+                .map_or("", |f| f.name.as_str());
+            let mut parts = vec![folder];
+            parts.extend(hit.sub.iter().map(String::as_str));
+            parts.push(&hit.name);
+            let font = FontId::proportional(28.0 * s);
+            painter.text(
+                Pos2::new(rect.min.x + 80.0 * s, rect.center().y),
+                Align2::LEFT_CENTER,
+                fit_text(
+                    painter,
+                    &parts.join("  ›  "),
+                    &font,
+                    rect.width() - 110.0 * s,
+                ),
+                font,
+                theme::on(focused),
+            );
+            let id = ui.make_persistent_id(("search-hit", i));
+            if ui.interact(rect, id, Sense::click()).clicked() && !self.just_opened() {
+                open = Some(i);
+            }
+        }
+        if view.hits.len() > visible {
+            painter.text(
+                Pos2::new(screen_rect.max.x - margin, screen_rect.max.y - 50.0 * s),
+                Align2::RIGHT_CENTER,
+                format!(
+                    "{}–{} / {}",
+                    view.first + 1,
+                    (view.first + visible).min(view.hits.len()),
+                    view.hits.len()
+                ),
+                FontId::proportional(22.0 * s),
+                theme::text_dim(),
+            );
+        }
+
+        // Keys
+        if self.just_opened() {
+            enter = false;
+        }
+        if enter {
+            match view.focus {
+                SearchFocus::Key(r, c) => {
+                    pressed = rows.get(r).and_then(|row| row.get(c)).map(|k| k.0)
+                }
+                SearchFocus::Hit(i) => open = Some(i),
+            }
+        }
+        if let Some(cap) = pressed {
+            view.press(cap);
+        }
+        let leave = (keys.back && !deleting) || back_response.clicked();
+        if leave {
+            return; // home screen
+        }
+        if let Some(i) = open
+            && let Some(hit) = view.hits.get(i).cloned()
+        {
+            view.focus = SearchFocus::Hit(i);
+            self.open_hit(view, hit);
+            return;
+        }
+        self.screen = Screen::Search(view);
+    }
+
+    /// Open a found folder, or a found file from its folder (checked again by the folder
+    /// browser's rules: something gone or no longer allowed just isn't there). Back
+    /// returns to the search.
+    fn open_hit(&mut self, view: Box<SearchView>, hit: crate::search::Hit) {
+        let (config, _) = self.config();
+        let Some(folder) = config.folders.iter().find(|f| f.id == hit.folder_id) else {
+            self.screen = Screen::Search(view);
+            return;
+        };
+        if hit.kind == crate::search::Kind::Folder {
+            let mut sub = hit.sub;
+            sub.push(hit.name);
+            let mut b = Browse::open(folder, sub, None);
+            b.search = Some(view);
+            self.screen = Screen::Browse(b);
+            return;
+        }
+        let mut b = Browse::open(folder, hit.sub, Some(&hit.name));
+        b.search = Some(view);
+        match b.entries.iter().find(|e| e.name == hit.name).cloned() {
+            Some(entry) if entry.kind != EntryKind::Folder => self.open_file(b, entry),
+            _ => self.screen = Screen::Browse(b),
+        }
+    }
+}
+
 /// `curator-web` next to our own binary (development and installed layout), else in PATH.
 fn find_web_helper() -> Option<PathBuf> {
     let name = "curator-web";
@@ -5550,6 +6097,32 @@ fn paint_power_hold(
 }
 
 /// The home screens button: two people.
+/// A magnifying glass.
+fn paint_search_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {
+    let r = rect.width() / 2.0;
+    let c = rect.center();
+    painter.circle_filled(
+        c,
+        r,
+        if focused {
+            theme::accent()
+        } else {
+            theme::tile()
+        },
+    );
+    if focused {
+        painter.circle_stroke(c, r, Stroke::new(3.0 * s, theme::text()));
+    }
+    let color = theme::on(focused);
+    let lens = c + Vec2::new(-0.1 * r, -0.1 * r);
+    painter.circle_stroke(lens, 0.3 * r, Stroke::new(0.1 * r, color));
+    let d = 0.3 * r / std::f32::consts::SQRT_2;
+    painter.line_segment(
+        [lens + Vec2::splat(d), c + Vec2::splat(0.42 * r)],
+        Stroke::new(0.13 * r, color),
+    );
+}
+
 fn paint_screens_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {
     let r = rect.width() / 2.0;
     let c = rect.center();

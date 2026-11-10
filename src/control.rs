@@ -14,6 +14,7 @@
 //! - `{"command":"switch_home_screen","home_screen":"kids"}`: show that home screen
 //! - `{"command":"calibrate_remote"}`: shows the remote calibration on the TV
 //! - `{"command":"calibrate_gamepad"}`: shows the gamepad setup (SNES buttons) on the TV
+//! - `{"command":"reindex"}`: builds the search indexes again (in the background)
 //! - `{"command":"restart"}`: stops what plays and starts the media center again (the newest
 //!   installed version, e.g. after `scripts/install.sh --update`)
 
@@ -39,6 +40,7 @@ pub enum UiRequest {
     CalibrateRemote,
     CalibrateGamepad,
     Restart,
+    Reindex,
 }
 
 /// Everything the control socket works on.
@@ -49,6 +51,8 @@ pub struct Control {
     pub tracker: SharedTracker,
     pub remote_devices: SharedDevices,
     pub ui_requests: std::sync::mpsc::Sender<UiRequest>,
+    /// The search indexes (for `status`).
+    pub search: crate::search::Shared,
 }
 
 /// The request's `home_screen`, if given (it must exist).
@@ -107,8 +111,17 @@ pub fn handle(line: &str, control: &Control) -> Value {
                 Status::Locked(r) => (true, Some(limits::reason_text(r)), None),
                 Status::Allowed { remaining_secs } => (false, None, *remaining_secs),
             };
+            let screen_settings = state.config.screen(Some(id));
+            let folder_ids: Vec<String> = screen_settings
+                .folders
+                .iter()
+                .map(|f| f.id.clone())
+                .collect();
+            let search =
+                crate::search::status(&control.search, screen_settings.home.search, &folder_ids);
             json!({
                 "ok": true,
+                "search": search,
                 "config_version": state.config.version,
                 "config_error": state.error,
                 "home_screen": id,
@@ -195,6 +208,10 @@ pub fn handle(line: &str, control: &Control) -> Value {
             Err(_) => json!({"ok": false, "error": "the media center's screen isn't running"}),
         },
         Some("calibrate_gamepad") => match control.ui_requests.send(UiRequest::CalibrateGamepad) {
+            Ok(()) => json!({"ok": true}),
+            Err(_) => json!({"ok": false, "error": "the media center's screen isn't running"}),
+        },
+        Some("reindex") => match control.ui_requests.send(UiRequest::Reindex) {
             Ok(()) => json!({"ok": true}),
             Err(_) => json!({"ok": false, "error": "the media center's screen isn't running"}),
         },
@@ -298,6 +315,7 @@ mod tests {
             remote_devices: Arc::default(),
             // The receiver is dropped: calibrate_remote reports that no screen runs.
             ui_requests: std::sync::mpsc::channel().0,
+            search: Arc::default(),
         }
     }
 

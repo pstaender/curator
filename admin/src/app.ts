@@ -94,6 +94,30 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
+/** The search index of a home screen, as the media center reports it in `status`. */
+export interface SearchStatus {
+  enabled: boolean;
+  building: boolean;
+  folders: number;
+  indexedFolders: number;
+  entries: number;
+  /** Unix seconds of the oldest index among the folders, null if none yet. */
+  builtAt: number | null;
+}
+
+/** `status.search` → SearchStatus; null when missing (older media centers) or malformed. */
+export function searchStatus(v: unknown): SearchStatus | null {
+  if (!isRecord(v)) return null;
+  const count = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null);
+  const folders = count(v.folders);
+  const indexedFolders = count(v.indexed_folders);
+  const entries = count(v.entries);
+  const builtAt = v.built_at == null ? null : count(v.built_at);
+  if (typeof v.enabled !== "boolean" || typeof v.building !== "boolean" || folders === null || indexedFolders === null || entries === null) return null;
+  if (builtAt === null && v.built_at != null) return null;
+  return { enabled: v.enabled, building: v.building, folders, indexedFolders, entries, builtAt };
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -484,6 +508,17 @@ export function createAdminServer(options: AdminOptions) {
         ),
       },
 
+      "/api/search/reindex": {
+        // Rebuilds the TV's search index of every home screen with search on (in the background there).
+        POST: api(
+          async () => {
+            const reply = await sendCommand(socketPath, "reindex");
+            return reply.ok ? json({ ok: true }) : json({ error: reply.error }, 502);
+          },
+          { mutating: true },
+        ),
+      },
+
       "/api/gamepad/calibrate": {
         POST: api(
           async () => {
@@ -620,6 +655,7 @@ export function createAdminServer(options: AdminOptions) {
               usedWeekSecs: reply.used_week_secs ?? 0,
               unlockedUntil: reply.unlocked_until ?? null,
               remote: reply.remote ?? null,
+              search: searchStatus(reply.search),
             });
           }
           return json({ running: false, remotePowerFree, extraInstances, extraPids, error: reply.error === NOT_RUNNING ? null : reply.error });

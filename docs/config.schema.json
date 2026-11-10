@@ -505,6 +505,11 @@
               "maximum": 100,
               "default": 0,
               "description": "Blur of the wallpaper itself, in pixels at a 1080p reference (like CSS blur()). 0 = sharp. The tiles (frosted glass) blur it twice as much, at least 24 pixels."
+            },
+            "search": {
+              "type": "boolean",
+              "default": false,
+              "description": "Search button at the top right of the TV's home screen: finds files and folders in this home screen's folders by name (all words, any order, case-insensitive). The media center keeps its own index of the names in its cache."
             }
           }
         },

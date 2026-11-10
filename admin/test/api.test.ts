@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server as NetServer } from "node:net";
 import { join } from "node:path";
-import { createAdminServer } from "../src/app";
+import { createAdminServer, searchStatus } from "../src/app";
 
 // Short paths: Unix socket paths are limited to 107 characters.
 const configDir = mkdtempSync("/tmp/fn-admin-cfg-");
@@ -23,7 +23,8 @@ beforeAll(async () => {
         const { command } = request;
         received.push(command);
         requests.push(request);
-        const status = { ok: true, pid: 4242, config_version: 1, config_error: null, locked: false, lock_reason: null, remaining_secs: 600, used_today_secs: 1200, used_week_secs: 5400, unlocked_until: null };
+        const search = { enabled: true, building: false, folders: 3, indexed_folders: 2, entries: 12345, built_at: 1_800_000_000 };
+        const status = { ok: true, search, pid: 4242, config_version: 1, config_error: null, locked: false, lock_reason: null, remaining_secs: 600, used_today_secs: 1200, used_week_secs: 5400, unlocked_until: null };
         socket.write(`${JSON.stringify(command === "status" ? status : { ok: true })}\n`);
       }
     });
@@ -154,7 +155,7 @@ test("reads default config, rejects invalid, saves and applies valid config", as
         id: "home",
         name: "Home",
         default: true,
-        home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0 },
+        home: { title: "curator", show_title: true, language: "auto", theme: "dark", wallpaper: null, wallpaper_blur: 0, search: false },
         discs: { enabled: true, allow_disc_menu: false, audio_languages: ["deu"], subtitle_languages: [] },
         folders: [],
         emulators: [],
@@ -330,6 +331,37 @@ test("restart is passed to the media center", async () => {
   expect(received).toEqual(["restart"]);
 });
 
+test("search reindex is passed to the media center, with the security checks", async () => {
+  requests.length = 0;
+  expect((await call("POST", "/api/search/reindex")).data).toEqual({ ok: true });
+  expect(requests).toEqual([{ command: "reindex" }]);
+  requests.length = 0;
+  // No X-Curator header, a foreign Origin, no session: refused, nothing sent.
+  expect((await call("POST", "/api/search/reindex", undefined, { "Content-Type": "application/json" })).status).toBe(403);
+  expect((await call("POST", "/api/search/reindex", undefined, { ...mutating, Origin: "http://evil.example" })).status).toBe(403);
+  expect((await call("GET", "/api/search/reindex")).status).not.toBe(200);
+  const saved = cookie;
+  cookie = "";
+  expect((await call("POST", "/api/search/reindex")).status).toBe(401);
+  cookie = saved;
+  expect(requests).toEqual([]);
+});
+
+test("status passes the search index through", async () => {
+  const r = await call("GET", "/api/status");
+  expect(r.data.search).toEqual({ enabled: true, building: false, folders: 3, indexedFolders: 2, entries: 12345, builtAt: 1_800_000_000 });
+  // Older media centers don't send it; malformed values are dropped.
+  expect(searchStatus(undefined)).toBeNull();
+  expect(searchStatus({ enabled: true, building: false, folders: 1, indexed_folders: 0, entries: 0, built_at: null })).toEqual({
+    enabled: true, building: false, folders: 1, indexedFolders: 0, entries: 0, builtAt: null,
+  });
+  for (const bad of [null, [], { enabled: "yes", building: false, folders: 1, indexed_folders: 0, entries: 0, built_at: null },
+    { enabled: true, building: false, folders: -1, indexed_folders: 0, entries: 0, built_at: null },
+    { enabled: true, building: false, folders: 1, indexed_folders: 0, entries: 0, built_at: "today" }]) {
+    expect(searchStatus(bad)).toBeNull();
+  }
+});
+
 test("usage statistics are read and can be deleted", async () => {
   const dir = join(configDir, "statistics");
   mkdirSync(dir, { recursive: true });
@@ -390,6 +422,7 @@ test("status comes from the media center", async () => {
     usedWeekSecs: 5400,
     unlockedUntil: null,
     remote: null,
+    search: { enabled: true, building: false, folders: 3, indexedFolders: 2, entries: 12345, builtAt: 1_800_000_000 },
   });
 });
 
