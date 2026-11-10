@@ -338,10 +338,33 @@ pub enum Prepared {
     Snes(PathBuf),
 }
 
+/// Has this DOS game a private copy to go on with (its saved games)?
+pub fn dos_copy_exists(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|mut items| items.next().is_some())
+}
+
+/// Where the ROM is played from (see `prepare_snes`).
+fn snes_rom_path(rom: &str, library: &Path, roms: &Path) -> PathBuf {
+    let original = Path::new(rom);
+    if original.starts_with(library) {
+        original.to_path_buf()
+    } else {
+        roms.join(format!("{:016x}.{}", fnv(rom), extension(original)))
+    }
+}
+
+/// RetroArch's automatic save state of a ROM ("<name>.state.auto" in `saves`, see
+/// `retroarch_cfg`): there, "Continue game" goes on.
+pub fn snes_auto_state(rom: &str, library: &Path, roms: &Path, saves: &Path) -> PathBuf {
+    let played = snes_rom_path(rom, library, roms);
+    let stem = played.file_stem().unwrap_or_default().to_string_lossy();
+    saves.join(format!("{stem}.state.auto"))
+}
+
 /// The ROM to play: an uploaded one (in `library`) as it is, others copied once to `roms`.
 pub fn prepare_snes(rom: &str, library: &Path, roms: &Path) -> Result<PathBuf, String> {
     let original = Path::new(rom);
-    let copy = roms.join(format!("{:016x}.{}", fnv(rom), extension(original)));
+    let copy = snes_rom_path(rom, library, roms);
     if original.starts_with(library) {
         if original.is_file() {
             return Ok(original.to_path_buf());
@@ -457,7 +480,14 @@ pub struct RetroArchDirs {
 
 /// The RetroArch configuration: fullscreen, nothing written outside our folders, and no menu
 /// (it could open other files, and it isn't made for a child with a remote).
-pub fn retroarch_cfg(options: &SnesOptions, dirs: &RetroArchDirs, shader: bool) -> String {
+/// `load_state` off ("Restart game"): the automatic save state isn't loaded, so the game
+/// starts from the beginning (it is still saved at the end, replacing the old one).
+pub fn retroarch_cfg(
+    options: &SnesOptions,
+    dirs: &RetroArchDirs,
+    shader: bool,
+    load_state: bool,
+) -> String {
     let (data, cache) = (dirs.data.to_string_lossy(), dirs.cache.to_string_lossy());
     let ratio = match options.aspect {
         SnesAspect::Ratio4x3 => 4.0 / 3.0,
@@ -486,7 +516,10 @@ pub fn retroarch_cfg(options: &SnesOptions, dirs: &RetroArchDirs, shader: bool) 
         ("input_toggle_fullscreen", "nul".into()),
         ("input_exit_emulator", "escape".into()),
         ("savestate_auto_save", options.resume.to_string()),
-        ("savestate_auto_load", options.resume.to_string()),
+        (
+            "savestate_auto_load",
+            (options.resume && load_state).to_string(),
+        ),
         // Battery saves also reach the disk if the emulator gets killed.
         ("autosave_interval", "30".into()),
         // A signal ends RetroArch without the automatic save state, so we send QUIT on its
@@ -823,6 +856,35 @@ mod tests {
     }
 
     #[test]
+    fn automatic_state_is_named_after_the_played_rom() {
+        let (library, roms, saves) = (Path::new("/lib"), Path::new("/roms"), Path::new("/saves"));
+        assert_eq!(
+            snes_auto_state("/lib/My Game.sfc", library, roms, saves),
+            Path::new("/saves/My Game.state.auto")
+        );
+        // A ROM from elsewhere is played from its copy.
+        let copy = prepare_name("/media/x.smc");
+        assert_eq!(
+            snes_auto_state("/media/x.smc", library, roms, saves),
+            saves.join(format!("{copy}.state.auto"))
+        );
+    }
+
+    fn prepare_name(rom: &str) -> String {
+        format!("{:016x}", fnv(rom))
+    }
+
+    #[test]
+    fn dos_copy_exists_only_with_something_in_it() {
+        let base = scratch("copy-exists");
+        assert!(!dos_copy_exists(&base.join("missing")));
+        assert!(!dos_copy_exists(&base));
+        std::fs::write(base.join("x"), "").unwrap();
+        assert!(dos_copy_exists(&base));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn retroarch_configuration_keeps_to_our_folders() {
         let dirs = RetroArchDirs {
             core_dir: "/cores".into(),
@@ -836,7 +898,7 @@ mod tests {
             integer_scale: true,
             resume: true,
         };
-        let cfg = retroarch_cfg(&options, &dirs, true);
+        let cfg = retroarch_cfg(&options, &dirs, true, true);
         for line in [
             "video_fullscreen = \"true\"",
             "video_aspect_ratio = \"1.1429\"",
@@ -860,6 +922,18 @@ mod tests {
             Path::new("/core.so"),
             Some(Path::new("/s.glslp")),
             Path::new("/roms/a b.sfc"),
+        );
+        // "Restart game": the state isn't loaded, but still saved at the end.
+        let restart = retroarch_cfg(&options, &dirs, true, false);
+        assert!(
+            restart
+                .lines()
+                .any(|l| l == "savestate_auto_load = \"false\"")
+        );
+        assert!(
+            restart
+                .lines()
+                .any(|l| l == "savestate_auto_save = \"true\"")
         );
         let args: Vec<_> = cmd.get_args().collect();
         assert!(args.contains(&std::ffi::OsStr::new("--set-shader=/s.glslp")));

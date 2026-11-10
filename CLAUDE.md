@@ -256,6 +256,24 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
 - **Just-opened screens:** a screen ignores OK and clicks for 350 ms after it opened
   (`App::just_opened`), and a tile's activation ends the frame: the click / OK that opened
   the disc's start options used to pick one of them at once.
+- **Start options by long press (implemented, `src/long_press.rs`, pure + tested):** OK
+  (Enter/Space, mouse/air-mouse button, the remote's device OK, a gamepad button) held for
+  0.65 s on a video in a folder or an emulator tile opens a menu instead of starting; these
+  items start on release (a bar on the tile/row shows the hold from 0.15 s; moving the
+  selection cancels). After a long press the menu takes no OK until it is let go
+  (`App::wait_release`). **Video** (`Screen::VideoChoose`, `VideoMenu`): resume / from the
+  beginning (if played before), else Play; "Subtitles" (if any, also "No subtitles") and
+  "Audio" (only with more than one) open a list of tracks. The tracks come from mpv itself
+  (`src/tracks.rs`, `player::probe_tracks_command`: paused, no output devices, a Lua script
+  `curator-tracks.lua` in the player cache prints `track-list` as JSON and quits, 15 s
+  timeout, in a thread), with the same `--alang`/`--slang`, so it also sees subtitle files
+  next to the video and preselects what mpv would play; a choice becomes `--aid`/`--sid`.
+  **Emulator** (`Screen::EmulatorChoose`): "Continue game" / "Restart game" when there is
+  something to continue (SNES: `resume` on and RetroArch's `<rom>.state.auto` exists,
+  `emulator::snes_auto_state`; restart = `savestate_auto_load` off, the state is replaced at
+  the end, battery saves stay. DOS: `keep_saves` on and a private copy exists; restart = a
+  fresh copy, which drops the game's saves), otherwise only "Start game". A short press
+  works as before. Menus (`paint_menu`) scroll when they are taller than the screen.
 - **Languages (implemented, `src/i18n.rs`):** English and German. `home.language`: `auto`
   (default: `LC_ALL` / `LC_MESSAGES` / `LANG`, then the `LANGUAGE` list as in gettext;
   English if none is known), `en`, `de`; set in the admin panel (Home screen tab), applied
@@ -577,6 +595,8 @@ src/
                   folder browser, overlays
   disc.rs         optical drive + disc detection (ioctl + udev)
   remote.rs       remote read from its input device, calibration (remote.json)
+  long_press.rs   long press (OK held) for start options
+  tracks.rs       a video's audio/subtitle tracks (read with mpv), their labels
   recent.rs       recently played files per folder (recent.json)
   i18n.rs         interface languages (tr!, German table), also used by web/
   library.rs      read-only folder browsing (media filters, confinement to the folder)

@@ -14,6 +14,7 @@ mod inhibit;
 mod library;
 mod limits;
 mod lock;
+mod long_press;
 mod makemkv;
 mod mpris;
 mod music;
@@ -33,6 +34,7 @@ mod stats;
 #[allow(dead_code)]
 mod sites;
 mod store;
+mod tracks;
 mod ui;
 mod usage;
 mod volume;

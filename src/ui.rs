@@ -19,6 +19,7 @@ use crate::gamepad::{PadNav, Pads};
 use crate::library::{self, Entry, EntryKind, Filter};
 use crate::limits::{self, Status};
 use crate::lock::{LockAction, LockInfo, LockView, Nav, Purpose};
+use crate::long_press::Outcome;
 use crate::makemkv::{self, DiscInfo, ScanProgress};
 use crate::mpris::{MediaCommand, Mpris, Status as PlayStatus};
 use crate::pictures::{self, Picture};
@@ -108,12 +109,15 @@ enum Screen {
     Picture(PictureView),
     /// Built-in music player.
     Music(MusicView),
-    /// A video that was played before: resume or start over?
-    VideoChoose {
-        back: Browse,
-        entry: Entry,
-        position: f64,
+    /// A video's start options: resume or start over (played before), and after a long
+    /// press also its subtitles and audio track.
+    VideoChoose(Box<VideoMenu>),
+    /// An emulator game's start options (long press): continue or restart.
+    EmulatorChoose {
+        emulator: Box<crate::config::EmulatorSettings>,
         selected: usize,
+        /// There is something to continue (a save state, the DOS copy with its saves).
+        can_continue: bool,
     },
     Playing {
         child: Child,
@@ -133,6 +137,8 @@ enum Screen {
     PreparingEmulator {
         job: Receiver<Result<crate::emulator::Prepared, String>>,
         emulator: Box<crate::config::EmulatorSettings>,
+        /// "Restart game": without the save state.
+        fresh: bool,
     },
     /// The built-in Ping Pong game ("Games" row).
     Pong(Box<PongView>),
@@ -214,6 +220,109 @@ struct RecentEntry {
     /// Its folder below the configured folder.
     sub: Vec<String>,
     entry: Entry,
+}
+
+/// What a long press is on (see `long_press`).
+#[derive(Clone, PartialEq)]
+enum HoldTarget {
+    /// The selected entry of the folder browser (a video).
+    Entry(usize),
+    /// A tile of the home screen (row, column; an emulator game).
+    Tile(usize, usize),
+}
+
+/// The start options of a video (`Screen::VideoChoose`).
+struct VideoMenu {
+    back: Browse,
+    entry: Entry,
+    /// Where it was stopped last time (resume).
+    position: Option<f64>,
+    selected: usize,
+    /// Long press: the subtitles and audio tracks to choose from.
+    tracks: Option<TrackChoice>,
+}
+
+struct TrackChoice {
+    /// While mpv reads the tracks.
+    probe: Option<Receiver<Result<Vec<crate::tracks::Track>, String>>>,
+    list: Vec<crate::tracks::Track>,
+    /// Chosen here (`None`: the one mpv picks by the preferred languages).
+    audio: Option<crate::tracks::Pick>,
+    subtitle: Option<crate::tracks::Pick>,
+    /// The list of subtitles or audio tracks is open (with its selection).
+    picking: Option<(crate::tracks::TrackKind, usize)>,
+}
+
+/// The rows of a video's start options.
+#[derive(Clone, Copy, PartialEq)]
+enum VideoItem {
+    Resume(f64),
+    Beginning,
+    Play,
+    Subtitles,
+    Audio,
+    Reading,
+    Back,
+}
+
+fn video_items(position: Option<f64>, tracks: Option<&TrackChoice>) -> Vec<VideoItem> {
+    use crate::tracks::{TrackKind, of_kind};
+    let mut items = match position {
+        Some(p) => vec![VideoItem::Resume(p), VideoItem::Beginning],
+        None => vec![VideoItem::Play],
+    };
+    if let Some(t) = tracks {
+        if t.probe.is_some() {
+            items.push(VideoItem::Reading);
+        } else {
+            // Subtitles whenever there are any (also to switch them off); audio only with a
+            // choice.
+            if !of_kind(&t.list, TrackKind::Subtitle).is_empty() {
+                items.push(VideoItem::Subtitles);
+            }
+            if of_kind(&t.list, TrackKind::Audio).len() > 1 {
+                items.push(VideoItem::Audio);
+            }
+        }
+    }
+    items.push(VideoItem::Back);
+    items
+}
+
+impl TrackChoice {
+    /// The track that will play: the chosen one, else mpv's own choice.
+    fn current(&self, kind: crate::tracks::TrackKind) -> Option<&crate::tracks::Track> {
+        use crate::tracks::{Pick, TrackKind};
+        let pick = match kind {
+            TrackKind::Audio => self.audio,
+            TrackKind::Subtitle => self.subtitle,
+        };
+        let of_kind = crate::tracks::of_kind(&self.list, kind);
+        match pick {
+            Some(Pick::Off) => None,
+            Some(Pick::Track(id)) => of_kind.into_iter().find(|t| t.id == id),
+            None => of_kind.into_iter().find(|t| t.selected),
+        }
+    }
+
+    /// The picks of the list: subtitles start with "off".
+    fn options(&self, kind: crate::tracks::TrackKind) -> Vec<crate::tracks::Pick> {
+        use crate::tracks::{Pick, TrackKind};
+        let off = (kind == TrackKind::Subtitle).then_some(Pick::Off);
+        off.into_iter()
+            .chain(
+                crate::tracks::of_kind(&self.list, kind)
+                    .into_iter()
+                    .map(|t| Pick::Track(t.id)),
+            )
+            .collect()
+    }
+
+    fn current_pick(&self, kind: crate::tracks::TrackKind) -> crate::tracks::Pick {
+        self.current(kind).map_or(crate::tracks::Pick::Off, |t| {
+            crate::tracks::Pick::Track(t.id)
+        })
+    }
 }
 
 /// Should files played from this folder be listed under "Recently played"?
@@ -618,6 +727,13 @@ pub struct App {
     /// The current kind of screen and since when (see `just_opened`).
     screen_kind: std::mem::Discriminant<Screen>,
     screen_since: Instant,
+    /// OK (a key, the mouse button, the remote's or a gamepad's button) is held down.
+    ok_held: bool,
+    /// A press that may become a long press, and when it was last looked at (a press
+    /// nobody follows any more, e.g. under the lock screen, is dropped).
+    hold: Option<(crate::long_press::Hold<HoldTarget>, Instant)>,
+    /// A long press opened a menu: it takes no OK until that press is let go.
+    wait_release: bool,
 }
 
 impl App {
@@ -710,6 +826,9 @@ impl App {
             playing_activity: None,
             screen_kind: std::mem::discriminant(&Screen::Home),
             screen_since: Instant::now(),
+            ok_held: false,
+            hold: None,
+            wait_release: false,
         }
     }
 
@@ -744,6 +863,57 @@ impl App {
     /// Did the current screen open less than `JUST_OPENED` ago? Then it takes no OK / clicks.
     fn just_opened(&self) -> bool {
         self.screen_since.elapsed() < JUST_OPENED
+    }
+
+    /// OK went down on something that has start options: wait whether it's a long press.
+    fn start_hold(&mut self, target: HoldTarget) {
+        if self.hold.is_none() {
+            let now = Instant::now();
+            self.hold = Some((crate::long_press::Hold::new(target, now), now));
+        }
+    }
+
+    /// Follow the press (`current`: what is selected now). Paint its progress with the
+    /// returned `Holding`.
+    fn follow_hold(
+        &mut self,
+        current: Option<HoldTarget>,
+    ) -> Option<crate::long_press::Outcome<HoldTarget>> {
+        use crate::long_press::Outcome;
+        let (hold, seen) = self.hold.as_mut()?;
+        let now = Instant::now();
+        let outcome = if now.duration_since(*seen) > Duration::from_millis(300) {
+            Outcome::Cancelled // not followed for a while (lock screen, screensaver, …)
+        } else {
+            hold.update(self.ok_held, current.as_ref(), now)
+        };
+        *seen = now;
+        match outcome {
+            Outcome::Holding(_) => self.ctx.request_repaint(),
+            Outcome::Long(_) => {
+                self.hold = None;
+                self.wait_release = true;
+            }
+            Outcome::Short(_) | Outcome::Cancelled => self.hold = None,
+        }
+        Some(outcome)
+    }
+
+    /// Is OK held anywhere? Keys and the mouse of our window, learned window keys, the
+    /// remote's OK from its device and gamepad buttons.
+    fn read_ok_held(&self, ctx: &egui::Context) -> bool {
+        let window = ctx.input(|i| {
+            i.key_down(Key::Enter) || i.key_down(Key::Space) || i.pointer.primary_down()
+        });
+        let learned = self.remote_map.window_keys().any(|(name, action)| {
+            action == Action::Ok
+                && Key::from_name(name).is_some_and(|k| ctx.input(|i| i.key_down(k)))
+        });
+        let device = self
+            .remote_down
+            .iter()
+            .any(|code| self.remote_map.device_action(*code) == Some(Action::Ok));
+        window || learned || device || self.pads.button_held()
     }
 
     /// The current config (may change at any time through a reload).
@@ -2021,15 +2191,22 @@ impl App {
             }
             self.screen = screen;
         }
-        if let Screen::PreparingEmulator { job, emulator } = &self.screen {
+        if let Screen::PreparingEmulator {
+            job,
+            emulator,
+            fresh,
+        } = &self.screen
+        {
             match job.try_recv() {
                 Ok(Ok(prepared)) => {
-                    let emulator = emulator.clone();
+                    let (emulator, fresh) = (emulator.clone(), *fresh);
                     match prepared {
                         crate::emulator::Prepared::Dos(mounts) => {
                             self.start_dos(&emulator, &mounts)
                         }
-                        crate::emulator::Prepared::Snes(rom) => self.start_snes(&emulator, &rom),
+                        crate::emulator::Prepared::Snes(rom) => {
+                            self.start_snes(&emulator, &rom, fresh)
+                        }
                     }
                 }
                 Ok(Err(text)) => self.screen = message(text),
@@ -2536,6 +2713,8 @@ impl App {
             audio_languages: &config.discs.audio_languages,
             subtitle_languages: &config.discs.subtitle_languages,
             cache_dir: player_cache.as_deref(),
+            audio_track: None,
+            subtitle_track: None,
         };
         let mut cmd = player::command(mode, device, info, &options);
         log::info!("starting player: {cmd:?}");
@@ -2622,18 +2801,53 @@ impl App {
                 }
             }
             EntryKind::Video => match resume::load(&resume::file_key(&entry.path)) {
-                Some(position) => Screen::VideoChoose {
+                Some(position) => Screen::VideoChoose(Box::new(VideoMenu {
                     back: browse,
                     entry,
-                    position,
+                    position: Some(position),
                     selected: 0,
-                },
+                    tracks: None,
+                })),
                 None => {
-                    self.start_video(browse, entry, None);
+                    self.start_video(browse, entry, None, None, None);
                     return;
                 }
             },
         };
+    }
+
+    /// Long press on a video: its start options, with subtitles and audio tracks (read by
+    /// mpv in a thread meanwhile).
+    fn video_options(&mut self, browse: Browse, entry: Entry) {
+        let (config, _) = self.config();
+        let (tx, rx) = mpsc::channel();
+        let (file, ctx) = (entry.path.clone(), self.ctx.clone());
+        let audio = config.discs.audio_languages.clone();
+        let subtitles = config.discs.subtitle_languages.clone();
+        std::thread::spawn(move || {
+            let result = match store::prepare_player_cache() {
+                Some(cache) => crate::tracks::probe(&file, &audio, &subtitles, &cache),
+                None => Err("no cache directory".into()),
+            };
+            if let Err(e) = &result {
+                log::warn!("could not read the tracks of {}: {e}", file.display());
+            }
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.screen = Screen::VideoChoose(Box::new(VideoMenu {
+            position: resume::load(&resume::file_key(&entry.path)),
+            back: browse,
+            entry,
+            selected: 0,
+            tracks: Some(TrackChoice {
+                probe: Some(rx),
+                list: Vec::new(),
+                audio: None,
+                subtitle: None,
+                picking: None,
+            }),
+        }));
     }
 
     /// Open a website in the locked-down browser window (`curator-web`).
@@ -2681,9 +2895,38 @@ impl App {
         };
     }
 
+    /// Long press on an emulator game: continue or restart?
+    fn emulator_options(&mut self, emulator: &crate::config::EmulatorSettings) {
+        use crate::config::EmulatorSystem;
+        let data = store::emulator_data_dir();
+        let can_continue = match (emulator.system, data, store::emulator_library_dir()) {
+            (EmulatorSystem::Snes, Some(data), Some(library)) => {
+                emulator.snes.resume
+                    && crate::emulator::snes_auto_state(
+                        &emulator.snes.rom,
+                        &library,
+                        &data.join("snes/roms"),
+                        &data.join("snes/saves"),
+                    )
+                    .is_file()
+            }
+            (EmulatorSystem::Dos, Some(data), _) => {
+                emulator.dos.keep_saves
+                    && crate::emulator::dos_copy_exists(&data.join("dos").join(&emulator.id))
+            }
+            _ => false,
+        };
+        self.screen = Screen::EmulatorChoose {
+            emulator: Box::new(emulator.clone()),
+            selected: 0,
+            can_continue,
+        };
+    }
+
     /// Start an emulator game once its files are in our folder (in a thread: copying can
-    /// take a while).
-    fn open_emulator(&mut self, emulator: &crate::config::EmulatorSettings) {
+    /// take a while). `fresh` ("Restart game"): SNES without its save state, DOS from a
+    /// new copy.
+    fn open_emulator(&mut self, emulator: &crate::config::EmulatorSettings, fresh: bool) {
         use crate::config::EmulatorSystem;
         use crate::emulator::{self as emu, Prepared};
         let (Some(data), Some(library)) =
@@ -2702,7 +2945,7 @@ impl App {
                 EmulatorSystem::Dos => emu::prepare_dos(
                     &settings.dos.drives,
                     &data.join("dos").join(&settings.id),
-                    settings.dos.keep_saves,
+                    settings.dos.keep_saves && !fresh,
                 )
                 .map(Prepared::Dos),
                 EmulatorSystem::Snes => {
@@ -2716,6 +2959,7 @@ impl App {
         self.screen = Screen::PreparingEmulator {
             job,
             emulator: Box::new(emulator.clone()),
+            fresh,
         };
     }
 
@@ -2748,7 +2992,12 @@ impl App {
         }
     }
 
-    fn start_snes(&mut self, emulator: &crate::config::EmulatorSettings, rom: &std::path::Path) {
+    fn start_snes(
+        &mut self,
+        emulator: &crate::config::EmulatorSettings,
+        rom: &std::path::Path,
+        fresh: bool,
+    ) {
         use crate::emulator as emu;
         let Some(core) = emu::find_core() else {
             self.screen = message(tr!(
@@ -2772,7 +3021,7 @@ impl App {
         };
         let shader = emu::shader_path(emulator.snes.filter);
         let cfg = dirs.cache.join(format!("{}.cfg", emulator.id));
-        let text = emu::retroarch_cfg(&emulator.snes, &dirs, shader.is_some());
+        let text = emu::retroarch_cfg(&emulator.snes, &dirs, shader.is_some(), !fresh);
         let written = ["saves", "system"]
             .iter()
             .map(|d| dirs.data.join(d))
@@ -2859,7 +3108,15 @@ impl App {
     }
 
     /// Play a video file like the disc's main movie: languages, resume tracking, no writes.
-    fn start_video(&mut self, browse: Browse, entry: Entry, start_secs: Option<f64>) {
+    /// `audio_track` / `subtitle_track`: chosen in the start options.
+    fn start_video(
+        &mut self,
+        browse: Browse,
+        entry: Entry,
+        start_secs: Option<f64>,
+        audio_track: Option<crate::tracks::Pick>,
+        subtitle_track: Option<crate::tracks::Pick>,
+    ) {
         let (config, _) = self.config();
         let cache = store::prepare_player_cache();
         let socket = store::mpv_socket_path();
@@ -2870,6 +3127,8 @@ impl App {
             audio_languages: &config.discs.audio_languages,
             subtitle_languages: &config.discs.subtitle_languages,
             cache_dir: cache.as_deref(),
+            audio_track,
+            subtitle_track,
         };
         let mut cmd = player::video_file_command(&entry.path, &options);
         log::info!("playing {}: {cmd:?}", entry.path.display());
@@ -3042,6 +3301,7 @@ impl eframe::App for App {
         if kind != self.screen_kind {
             self.screen_kind = kind;
             self.screen_since = Instant::now();
+            self.hold = None;
         }
         // Media keys the desktop grabbed and passed on via MPRIS (Cinnamon, GNOME, KDE, …).
         let desktop_media: Vec<MediaCommand> = self.media_rx.try_iter().collect();
@@ -3133,6 +3393,13 @@ impl eframe::App for App {
                 }
             }
         }
+        self.ok_held = self.read_ok_held(&ctx);
+        if self.wait_release {
+            // The menu a long press opened counts as just opened until OK is let go (its
+            // release and key repeats must not choose anything).
+            self.screen_since = Instant::now();
+            self.wait_release = self.ok_held;
+        }
         // Any input (also a remote button only the device reports) ends the screensaver and
         // does nothing else.
         if self.just_opened() {
@@ -3214,9 +3481,7 @@ impl eframe::App for App {
             Screen::Browse(_) => self.browse_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Picture(_) => self.picture_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Music(_) => self.music_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::VideoChoose { .. } => {
-                self.video_choose_screen(ui, &painter, screen_rect, s, &keys)
-            }
+            Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Bricks(_) => self.bricks_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Blocks(_) => self.blocks_screen(ui, &painter, screen_rect, s, &keys, nav),
@@ -3359,6 +3624,8 @@ impl App {
 
         let tile = self.bluray_tile();
         let mut activate = None;
+        // The focused tile (for a long press's progress).
+        let mut focused_rect = None;
         let step = tile_size.x + gap;
         let visible_w = screen_rect.width() - 2.0 * margin;
         for (r, &kind) in rows.iter().enumerate() {
@@ -3470,9 +3737,23 @@ impl App {
                         paint_program_tile(painter, rect, s, &emulators[i].name, icon, focus)
                     }
                 }
-                if home && response.clicked() {
+                // Emulator games have start options (long press): they start on release.
+                if kind == RowKind::Emulators {
+                    if home
+                        && !self.just_opened()
+                        && response.contains_pointer()
+                        && ctx.input(|i| i.pointer.primary_pressed())
+                    {
+                        self.focus = (r, i);
+                        self.top_focus = None;
+                        self.start_hold(HoldTarget::Tile(r, i));
+                    }
+                } else if home && response.clicked() {
                     self.focus = (r, i);
                     activate = Some((r, i));
+                }
+                if self.focus == (r, i) {
+                    focused_rect = Some(rect);
                 }
             }
         }
@@ -3564,7 +3845,31 @@ impl App {
         }
 
         if home && keys.enter && self.top_focus.is_none() {
-            activate = Some(self.focus);
+            if rows.get(self.focus.0) == Some(&RowKind::Emulators) {
+                self.start_hold(HoldTarget::Tile(self.focus.0, self.focus.1));
+            } else {
+                activate = Some(self.focus);
+            }
+        }
+        let current = (home && self.top_focus.is_none())
+            .then_some(HoldTarget::Tile(self.focus.0, self.focus.1));
+        match self.follow_hold(current) {
+            Some(Outcome::Short(HoldTarget::Tile(row, col))) => activate = Some((row, col)),
+            Some(Outcome::Long(HoldTarget::Tile(row, col))) => {
+                if rows.get(row) == Some(&RowKind::Emulators)
+                    && let Some(emulator) = emulators.get(col)
+                {
+                    self.emulator_options(emulator);
+                    ctx.request_repaint();
+                    return;
+                }
+            }
+            Some(Outcome::Holding(progress)) => {
+                if let Some(rect) = focused_rect {
+                    paint_hold_progress(painter, rect, s, progress);
+                }
+            }
+            _ => {}
         }
         if let Some((row, col)) = activate {
             match rows.get(row) {
@@ -3588,7 +3893,7 @@ impl App {
                 }
                 Some(RowKind::Emulators) => {
                     if let Some(emulator) = emulators.get(col) {
-                        self.open_emulator(emulator);
+                        self.open_emulator(emulator, false);
                     }
                 }
                 Some(RowKind::Programs) => {
@@ -3665,7 +3970,78 @@ impl App {
             | Screen::Bricks(_)
             | Screen::Blocks(_)
             | Screen::Dodger(_)
-            | Screen::VideoChoose { .. } => {}
+            | Screen::VideoChoose(_) => {}
+            Screen::EmulatorChoose {
+                emulator,
+                selected,
+                can_continue,
+            } => {
+                use crate::config::EmulatorSystem;
+                let dos = emulator.system == EmulatorSystem::Dos;
+                // `Some(fresh)`: start it; `None`: back.
+                let mut actions: Vec<(MenuItem, Option<bool>)> = Vec::new();
+                if *can_continue {
+                    actions.push((
+                        MenuItem::new(
+                            tr!("Continue game"),
+                            if dos {
+                                tr!("With what was saved in the game")
+                            } else {
+                                tr!("Goes on where you stopped")
+                            },
+                        ),
+                        Some(false),
+                    ));
+                    actions.push((
+                        MenuItem::new(
+                            tr!("Restart game"),
+                            if dos {
+                                tr!("A fresh copy of the game: what was saved in it is lost")
+                            } else {
+                                tr!("From the beginning; the game's own saves stay")
+                            },
+                        ),
+                        Some(true),
+                    ));
+                } else {
+                    actions.push((MenuItem::new(tr!("Start game"), ""), Some(false)));
+                }
+                actions.push((MenuItem::new(tr!("Back"), ""), None));
+                let mut selected = (*selected).min(actions.len() - 1);
+                if keys.prev() {
+                    selected = selected.saturating_sub(1);
+                }
+                if keys.next() {
+                    selected = (selected + 1).min(actions.len() - 1);
+                }
+                let items: Vec<MenuItem> = actions.iter().map(|(item, _)| item.clone()).collect();
+                let clicked = paint_menu(
+                    ui,
+                    painter,
+                    screen_rect,
+                    s,
+                    &emulator.name,
+                    &items,
+                    selected,
+                )
+                .filter(|_| !self.just_opened());
+                let emulator = emulator.clone();
+                let can_continue = *can_continue;
+                match clicked.or(keys.enter.then_some(selected)) {
+                    _ if keys.back => self.screen = Screen::Home,
+                    Some(i) => match actions[i].1 {
+                        Some(fresh) => self.open_emulator(&emulator, fresh),
+                        None => self.screen = Screen::Home,
+                    },
+                    None => {
+                        self.screen = Screen::EmulatorChoose {
+                            emulator,
+                            selected,
+                            can_continue,
+                        }
+                    }
+                }
+            }
             Screen::SwitchHome { selected } => {
                 let count = config.screens.len() + 1;
                 let mut selected = (*selected).min(count - 1);
@@ -3951,7 +4327,20 @@ impl App {
             );
         }
 
-        let mut activate = keys.enter;
+        // Videos have start options (long press): they open on release.
+        let is_video = |b: &Browse, i: usize| {
+            let entry = b
+                .entries
+                .get(i)
+                .or_else(|| b.recent.get(i.checked_sub(n)?).map(|r| &r.entry));
+            entry.is_some_and(|e| e.kind == EntryKind::Video)
+        };
+        let mut activate = keys.enter && !is_video(&b, b.selected);
+        let mut long = false;
+        if keys.enter && is_video(&b, b.selected) {
+            self.start_hold(HoldTarget::Entry(b.selected));
+        }
+        let mut selected_rect = None;
         if let Some(error) = &b.error {
             paint_overlay(
                 painter,
@@ -4046,22 +4435,48 @@ impl App {
                     if selected { TEXT } else { TEXT_DIM },
                 );
             }
+            if selected {
+                selected_rect = Some(rect);
+            }
             let id = ui.make_persistent_id(("entry", i));
-            if ui.interact(rect, id, Sense::click()).clicked() {
+            let response = ui.interact(rect, id, Sense::click());
+            if entry.kind == EntryKind::Video {
+                if !self.just_opened()
+                    && response.contains_pointer()
+                    && ui.ctx().input(|i| i.pointer.primary_pressed())
+                {
+                    b.selected = i;
+                    self.start_hold(HoldTarget::Entry(i));
+                }
+            } else if response.clicked() {
                 b.selected = i;
                 activate = true;
             }
+        }
+        match self.follow_hold(Some(HoldTarget::Entry(b.selected))) {
+            Some(Outcome::Short(_)) => activate = true,
+            Some(Outcome::Long(_)) => {
+                activate = true;
+                long = true;
+            }
+            Some(Outcome::Holding(progress)) => {
+                if let Some(rect) = selected_rect {
+                    paint_hold_progress(painter, rect, s, progress);
+                }
+            }
+            _ => {}
         }
 
         painter.text(
             Pos2::new(screen_rect.min.x + margin, screen_rect.max.y - 50.0 * s),
             Align2::LEFT_CENTER,
-            tr!("Enter: open     Esc / Backspace: back"),
+            tr!("Enter: open     Hold Enter on a video: options     Esc / Backspace: back"),
             FontId::proportional(22.0 * s),
             TEXT_DIM,
         );
 
         if go_back {
+            self.hold = None; // a press in this folder must not open something in the next
             match b.sub.pop() {
                 None => return, // leave the folder: home screen
                 Some(last) => b = Browse::open(folder, b.sub, Some(&last)),
@@ -4078,13 +4493,20 @@ impl App {
                 .find(|e| e.path == item.entry.path)
                 .cloned()
                 .unwrap_or(item.entry);
-            self.open_file(target, entry);
+            if long {
+                self.video_options(target, entry);
+            } else {
+                self.open_file(target, entry);
+            }
             return;
         } else if activate && let Some(entry) = b.entries.get(b.selected).cloned() {
             if entry.kind == EntryKind::Folder {
                 let mut sub = b.sub.clone();
                 sub.push(entry.name);
                 b = Browse::open(folder, sub, None);
+            } else if long {
+                self.video_options(b, entry);
+                return;
             } else {
                 self.open_file(b, entry);
                 return;
@@ -4417,49 +4839,164 @@ impl App {
         s: f32,
         keys: &Keys,
     ) {
-        let Screen::VideoChoose {
-            back,
-            entry,
-            position,
-            mut selected,
-        } = std::mem::replace(&mut self.screen, Screen::Home)
+        use crate::tracks::{self, Pick, TrackKind};
+        let Screen::VideoChoose(mut menu) = std::mem::replace(&mut self.screen, Screen::Home)
         else {
             return;
         };
-        let items = [
-            MenuItem::new(
-                tr!("Resume from {time}", time = resume::format_time(position)),
-                tr!("Continues where you stopped"),
-            ),
-            MenuItem::new(
-                tr!("Play from beginning"),
-                tr!("Starts the video from the start"),
-            ),
-            MenuItem::new(tr!("Back"), ""),
-        ];
-        if keys.prev() {
-            selected = selected.saturating_sub(1);
-        }
-        if keys.next() {
-            selected = (selected + 1).min(items.len() - 1);
-        }
-        let title = entry.name.clone();
-        let clicked = paint_menu(ui, painter, screen_rect, s, &title, &items, selected)
-            .filter(|_| !self.just_opened());
-        match clicked.or(keys.enter.then_some(selected)) {
-            _ if keys.back => self.screen = Screen::Browse(back),
-            Some(0) => self.start_video(back, entry, Some(position)),
-            Some(1) => self.start_video(back, entry, None),
-            Some(_) => self.screen = Screen::Browse(back),
-            None => {
-                self.screen = Screen::VideoChoose {
-                    back,
-                    entry,
-                    position,
-                    selected,
+        if let Some(t) = &mut menu.tracks
+            && let Some(rx) = &t.probe
+        {
+            match rx.try_recv() {
+                Ok(result) => {
+                    t.list = result.unwrap_or_default();
+                    t.probe = None;
                 }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => t.probe = None,
             }
         }
+
+        // The list of subtitles or audio tracks.
+        if let Some(t) = &mut menu.tracks
+            && let Some((kind, mut selected)) = t.picking
+        {
+            let options = t.options(kind);
+            let current = t.current_pick(kind);
+            if keys.prev() {
+                selected = selected.saturating_sub(1);
+            }
+            if keys.next() {
+                selected = (selected + 1).min(options.len().saturating_sub(1));
+            }
+            let items: Vec<MenuItem> = options
+                .iter()
+                .map(|pick| {
+                    let mark = if *pick == current { "  ✓" } else { "" };
+                    let track = match pick {
+                        Pick::Track(id) => t.list.iter().find(|x| x.kind == kind && x.id == *id),
+                        Pick::Off => None,
+                    };
+                    match track {
+                        Some(track) => MenuItem::new(
+                            format!("{}{mark}", tracks::label(track)),
+                            tracks::hint(track),
+                        ),
+                        None => MenuItem::new(format!("{}{mark}", tr!("No subtitles")), ""),
+                    }
+                })
+                .collect();
+            let title = match kind {
+                TrackKind::Subtitle => tr!("Subtitles"),
+                TrackKind::Audio => tr!("Audio"),
+            };
+            let clicked = paint_menu(ui, painter, screen_rect, s, title, &items, selected)
+                .filter(|_| !self.just_opened());
+            t.picking = Some((kind, selected));
+            if keys.back {
+                t.picking = None;
+            } else if let Some(i) = clicked.or(keys.enter.then_some(selected))
+                && let Some(pick) = options.get(i)
+            {
+                match kind {
+                    TrackKind::Subtitle => t.subtitle = Some(*pick),
+                    TrackKind::Audio => t.audio = Some(*pick),
+                }
+                t.picking = None;
+            }
+            self.screen = Screen::VideoChoose(menu);
+            return;
+        }
+
+        let items = video_items(menu.position, menu.tracks.as_ref());
+        let last = items.len() - 1;
+        let mut selected = menu.selected.min(last);
+        // "Reading …" can't be chosen: step over it.
+        if keys.prev() {
+            selected = selected.saturating_sub(1);
+            if items[selected] == VideoItem::Reading {
+                selected = selected.saturating_sub(1);
+            }
+        }
+        if keys.next() {
+            selected = (selected + 1).min(last);
+            if items[selected] == VideoItem::Reading {
+                selected = (selected + 1).min(last);
+            }
+        }
+        menu.selected = selected;
+        let track_row = |kind: TrackKind, label: &str| {
+            let t = menu.tracks.as_ref();
+            let track = t.and_then(|t| t.current(kind));
+            let name = track.map_or_else(|| tr!("Off").to_string(), tracks::label);
+            MenuItem::new(
+                format!("{label}: {name}"),
+                track.map(tracks::hint).unwrap_or_default(),
+            )
+        };
+        let menu_items: Vec<MenuItem> = items
+            .iter()
+            .map(|item| match item {
+                VideoItem::Resume(position) => MenuItem::new(
+                    tr!("Resume from {time}", time = resume::format_time(*position)),
+                    tr!("Continues where you stopped"),
+                ),
+                VideoItem::Beginning => MenuItem::new(
+                    tr!("Play from beginning"),
+                    tr!("Starts the video from the start"),
+                ),
+                VideoItem::Play => MenuItem::new(tr!("Play"), ""),
+                VideoItem::Subtitles => track_row(TrackKind::Subtitle, tr!("Subtitles")),
+                VideoItem::Audio => track_row(TrackKind::Audio, tr!("Audio")),
+                VideoItem::Reading => MenuItem {
+                    enabled: false,
+                    ..MenuItem::new(tr!("Reading subtitles and audio tracks…"), "")
+                },
+                VideoItem::Back => MenuItem::new(tr!("Back"), ""),
+            })
+            .collect();
+        let title = menu.entry.name.clone();
+        let clicked = paint_menu(ui, painter, screen_rect, s, &title, &menu_items, selected)
+            .filter(|_| !self.just_opened());
+        let chosen = clicked.or(keys.enter.then_some(selected)).map(|i| items[i]);
+        let picks = menu
+            .tracks
+            .as_ref()
+            .map_or((None, None), |t| (t.audio, t.subtitle));
+        let VideoMenu { back, entry, .. } = match chosen {
+            _ if keys.back => {
+                self.screen = Screen::Browse(menu.back);
+                return;
+            }
+            Some(kind @ (VideoItem::Subtitles | VideoItem::Audio)) => {
+                let kind = if kind == VideoItem::Audio {
+                    TrackKind::Audio
+                } else {
+                    TrackKind::Subtitle
+                };
+                if let Some(t) = &mut menu.tracks {
+                    let current = t.current_pick(kind);
+                    let at = t.options(kind).iter().position(|p| *p == current);
+                    t.picking = Some((kind, at.unwrap_or(0)));
+                }
+                self.screen = Screen::VideoChoose(menu);
+                return;
+            }
+            Some(VideoItem::Back) => {
+                self.screen = Screen::Browse(menu.back);
+                return;
+            }
+            Some(VideoItem::Resume(_) | VideoItem::Beginning | VideoItem::Play) => *menu,
+            Some(VideoItem::Reading) | None => {
+                self.screen = Screen::VideoChoose(menu);
+                return;
+            }
+        };
+        let start = match chosen {
+            Some(VideoItem::Resume(position)) => Some(position),
+            _ => None,
+        };
+        self.start_video(back, entry, start, picks.0, picks.1);
     }
 }
 
@@ -5407,6 +5944,7 @@ fn paint_disc_icon(painter: &egui::Painter, center: Pos2, r: f32, alpha: f32) {
 }
 
 /// One row of a menu.
+#[derive(Clone)]
 pub struct MenuItem {
     label: String,
     hint: String,
@@ -5484,7 +6022,11 @@ pub fn paint_menu(
 ) -> Option<usize> {
     const ROW_STEP: f32 = 105.0;
     painter.rect_filled(screen, 0.0, Color32::from_black_alpha(190));
-    let height = 150.0 + items.len() as f32 * ROW_STEP + 30.0;
+    // A long list (e.g. a film's subtitles) scrolls with the selection.
+    let fits = (((screen.height() / s - 240.0) / ROW_STEP).floor() as usize).max(1);
+    let shown = items.len().min(fits);
+    let first = selected.saturating_sub(shown / 2).min(items.len() - shown);
+    let height = 150.0 + shown as f32 * ROW_STEP + 30.0;
     let panel = Rect::from_center_size(screen.center(), Vec2::new(720.0 * s, height * s));
     painter.rect_filled(panel, CornerRadius::same((24.0 * s) as u8), TILE_BG);
     painter.text(
@@ -5500,11 +6042,11 @@ pub fn paint_menu(
         TEXT,
     );
     let mut clicked = None;
-    for (i, item) in items.iter().enumerate() {
+    for (i, item) in items.iter().enumerate().skip(first).take(shown) {
         let row = Rect::from_min_size(
             Pos2::new(
                 panel.min.x + 60.0 * s,
-                panel.min.y + (150.0 + i as f32 * ROW_STEP) * s,
+                panel.min.y + (150.0 + (i - first) as f32 * ROW_STEP) * s,
             ),
             Vec2::new(panel.width() - 120.0 * s, (ROW_STEP - 15.0) * s),
         );
@@ -5542,11 +6084,45 @@ pub fn paint_menu(
         if ui
             .interact(row, ui.make_persistent_id(("menu", i)), Sense::click())
             .clicked()
+            && item.enabled
         {
             clicked = Some(i);
         }
     }
+    // More above / below.
+    let dots = |y: f32| {
+        painter.text(
+            Pos2::new(panel.center().x, y),
+            Align2::CENTER_CENTER,
+            "• • •",
+            FontId::proportional(20.0 * s),
+            TEXT_DIM,
+        )
+    };
+    if first > 0 {
+        dots(panel.min.y + 132.0 * s);
+    }
+    if first + shown < items.len() {
+        dots(panel.max.y - 20.0 * s);
+    }
     clicked
+}
+
+/// A long press's progress: a bar along the bottom of the tile / row.
+fn paint_hold_progress(painter: &egui::Painter, rect: Rect, s: f32, progress: f32) {
+    let shown = crate::long_press::shown_progress(progress);
+    if shown <= 0.0 {
+        return;
+    }
+    let track = Rect::from_min_size(
+        Pos2::new(rect.min.x + 20.0 * s, rect.max.y - 12.0 * s),
+        Vec2::new(rect.width() - 40.0 * s, 5.0 * s),
+    );
+    let radius = CornerRadius::same((2.5 * s) as u8);
+    painter.rect_filled(track, radius, Color32::from_white_alpha(50));
+    let mut bar = track;
+    bar.set_width(track.width() * shown);
+    painter.rect_filled(bar, radius, TEXT);
 }
 
 fn paint_overlay(painter: &egui::Painter, screen: Rect, s: f32, title: &str, body: &str) {

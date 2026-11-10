@@ -74,6 +74,10 @@ pub fn prepare_player_cache() -> Option<PathBuf> {
             crate::player::MPV_SAVER_INPUT_CONF_NAME,
             crate::player::MPV_SAVER_INPUT_CONF.to_string(),
         ),
+        (
+            crate::tracks::PROBE_SCRIPT_NAME,
+            crate::tracks::PROBE_SCRIPT.to_string(),
+        ),
     ] {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str())

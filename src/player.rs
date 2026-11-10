@@ -145,15 +145,49 @@ fn mpv_movie(movie: &MovieOptions) -> Command {
     if let Some(socket) = movie.ipc_socket {
         cmd.arg(format!("--input-ipc-server={}", socket.display()));
     }
-    if !movie.audio_languages.is_empty() {
-        cmd.arg(format!("--alang={}", language_list(movie.audio_languages)));
+    language_args(&mut cmd, movie.audio_languages, movie.subtitle_languages);
+    if let Some(pick) = movie.audio_track {
+        cmd.arg(format!("--aid={}", pick.arg()));
     }
-    if !movie.subtitle_languages.is_empty() {
-        cmd.arg(format!(
-            "--slang={}",
-            language_list(movie.subtitle_languages)
-        ));
+    if let Some(pick) = movie.subtitle_track {
+        cmd.arg(format!("--sid={}", pick.arg()));
     }
+    cmd
+}
+
+fn language_args(cmd: &mut Command, audio: &[String], subtitles: &[String]) {
+    if !audio.is_empty() {
+        cmd.arg(format!("--alang={}", language_list(audio)));
+    }
+    if !subtitles.is_empty() {
+        cmd.arg(format!("--slang={}", language_list(subtitles)));
+    }
+}
+
+/// mpv reading a video's tracks for the start options (`tracks::probe`): no window, no
+/// sound, paused; `script` prints the list and quits. The languages are the ones playing
+/// uses, so mpv preselects the same tracks.
+pub fn probe_tracks_command(
+    file: &Path,
+    script: &Path,
+    audio_languages: &[String],
+    subtitle_languages: &[String],
+    cache_dir: &Path,
+) -> Command {
+    let mut cmd = Command::new("mpv");
+    cmd.arg("--vo=null")
+        .arg("--ao=null")
+        .arg("--pause")
+        .arg("--idle=no")
+        .arg("--force-window=no")
+        .arg("--input-terminal=no")
+        .arg("--msg-level=all=no")
+        .arg("--load-scripts=no")
+        .arg("--resume-playback=no")
+        .arg(format!("--script={}", script.display()));
+    mpv_no_writes(&mut cmd, Some(cache_dir));
+    language_args(&mut cmd, audio_languages, subtitle_languages);
+    cmd.arg("--").arg(file);
     cmd
 }
 
@@ -541,6 +575,9 @@ pub struct MovieOptions<'a> {
     pub subtitle_languages: &'a [String],
     /// Our cache dir: players put screenshots etc. there instead of next to the media.
     pub cache_dir: Option<&'a Path>,
+    /// Tracks chosen in the start options (`None`: by the languages above).
+    pub audio_track: Option<crate::tracks::Pick>,
+    pub subtitle_track: Option<crate::tracks::Pick>,
 }
 
 /// Build the player command for a mode. `info` comes from the MakeMKV scan; without it,
@@ -892,6 +929,55 @@ mod tests {
         let dashdash = a.iter().position(|x| x == "--").unwrap();
         assert_eq!(&a[dashdash + 1..], ["/m/2.mp3", "/m/3.mp3"]);
         assert!(audio_command(&files, 3, Path::new("/run/a.sock"), None).is_none());
+    }
+
+    #[test]
+    fn chosen_tracks_are_passed_on() {
+        use crate::tracks::Pick;
+        let options = MovieOptions {
+            audio_track: Some(Pick::Track(2)),
+            subtitle_track: Some(Pick::Off),
+            ..Default::default()
+        };
+        let a = args(&video_file_command(Path::new("/m/a.mkv"), &options));
+        assert!(a.contains(&"--aid=2".to_string()));
+        assert!(a.contains(&"--sid=no".to_string()));
+        let plain = args(&video_file_command(
+            Path::new("/m/a.mkv"),
+            &MovieOptions::default(),
+        ));
+        assert!(
+            !plain
+                .iter()
+                .any(|x| x.starts_with("--aid") || x.starts_with("--sid"))
+        );
+    }
+
+    #[test]
+    fn track_probe_reads_only() {
+        let langs = vec!["deu".to_string()];
+        let cmd = probe_tracks_command(
+            Path::new("/m/-film.mkv"),
+            Path::new("/c/curator-tracks.lua"),
+            &langs,
+            &langs,
+            Path::new("/c"),
+        );
+        let a = args(&cmd);
+        for expected in [
+            "--vo=null",
+            "--ao=null",
+            "--pause",
+            "--load-scripts=no",
+            "--script=/c/curator-tracks.lua",
+            "--no-save-position-on-quit",
+            "--watch-later-dir=/c/watch_later",
+            "--alang=deu,ger",
+            "--slang=deu,ger",
+        ] {
+            assert!(a.contains(&expected.to_string()), "{expected}");
+        }
+        assert_eq!(&a[a.len() - 2..], ["--", "/m/-film.mkv"]);
     }
 
     #[test]
