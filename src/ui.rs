@@ -244,8 +244,10 @@ struct VideoMenu {
 
 struct TrackChoice {
     /// While mpv reads the tracks.
-    probe: Option<Receiver<Result<Vec<crate::tracks::Track>, String>>>,
+    probe: Option<Receiver<Result<crate::tracks::Probe, String>>>,
     list: Vec<crate::tracks::Track>,
+    /// The video's length (seconds), for "watch to the end".
+    duration: Option<f64>,
     /// Chosen here (`None`: the one mpv picks by the preferred languages).
     audio: Option<crate::tracks::Pick>,
     subtitle: Option<crate::tracks::Pick>,
@@ -261,11 +263,18 @@ enum VideoItem {
     Play,
     Subtitles,
     Audio,
+    /// Allow it to the end (PIN), then lock.
+    WatchToEnd,
     Reading,
     Back,
 }
 
-fn video_items(position: Option<f64>, tracks: Option<&TrackChoice>) -> Vec<VideoItem> {
+/// `pin_set`: "watch to the end" needs the PIN (without one, nobody could be asked).
+fn video_items(
+    position: Option<f64>,
+    tracks: Option<&TrackChoice>,
+    pin_set: bool,
+) -> Vec<VideoItem> {
     use crate::tracks::{TrackKind, of_kind};
     let mut items = match position {
         Some(p) => vec![VideoItem::Resume(p), VideoItem::Beginning],
@@ -282,6 +291,10 @@ fn video_items(position: Option<f64>, tracks: Option<&TrackChoice>) -> Vec<Video
             }
             if of_kind(&t.list, TrackKind::Audio).len() > 1 {
                 items.push(VideoItem::Audio);
+            }
+            // Only with a known length: it decides how long the video is allowed.
+            if pin_set && t.duration.is_some() {
+                items.push(VideoItem::WatchToEnd);
             }
         }
     }
@@ -902,18 +915,7 @@ impl App {
     /// Is OK held anywhere? Keys and the mouse of our window, learned window keys, the
     /// remote's OK from its device and gamepad buttons.
     fn read_ok_held(&self, ctx: &egui::Context) -> bool {
-        let window = ctx.input(|i| {
-            i.key_down(Key::Enter) || i.key_down(Key::Space) || i.pointer.primary_down()
-        });
-        let learned = self.remote_map.window_keys().any(|(name, action)| {
-            action == Action::Ok
-                && Key::from_name(name).is_some_and(|k| ctx.input(|i| i.key_down(k)))
-        });
-        let device = self
-            .remote_down
-            .iter()
-            .any(|code| self.remote_map.device_action(*code) == Some(Action::Ok));
-        window || learned || device || self.pads.button_held()
+        self.ok_held(ctx) || ctx.input(|i| i.pointer.primary_down()) || self.pads.button_held()
     }
 
     /// The current config (may change at any time through a reload).
@@ -2271,6 +2273,19 @@ impl App {
             config.statistics.enabled,
         );
         let mut tracker = self.tracker.lock().unwrap_or_else(|p| p.into_inner());
+        // "Watch to the end": the video is over or was left (also by the home button, a
+        // crash or a stop): lock now.
+        let watching = matches!(
+            self.screen,
+            Screen::Playing {
+                kind: PlayKind::File,
+                ..
+            }
+        );
+        if !watching && tracker.lock_when_done(&config.screen_id) {
+            log::info!("the video allowed to the end is over: locking");
+            tracker.video_done(&config.screen_id);
+        }
         if active {
             self.usage_carry += dt;
             let whole = self.usage_carry.floor();
@@ -2532,6 +2547,7 @@ impl App {
                     Purpose::Exit => self.exit_now(),
                     Purpose::ShutDown => self.shut_down(),
                     Purpose::Switch { id, .. } => self.switch_home_screen(&id),
+                    Purpose::WatchToEnd { .. } => self.watch_to_end(),
                 }
             }
             LockAction::Cancel => self.exit_view = None,
@@ -2569,8 +2585,9 @@ impl App {
             .size();
         let box_size = size + Vec2::new(44.0 * s, 22.0 * s);
         let (config, _) = self.config();
+        // Lock (always), exit (if power off is allowed), home screens (with more than one).
         let buttons = 1.0
-            + f32::from(u8::from(config.parental.pin_hash.is_some()))
+            + f32::from(u8::from(config.power.enabled))
             + f32::from(u8::from(config.screens.len() > 1));
         let rect = Rect::from_min_size(
             Pos2::new(
@@ -2843,6 +2860,7 @@ impl App {
             tracks: Some(TrackChoice {
                 probe: Some(rx),
                 list: Vec::new(),
+                duration: None,
                 audio: None,
                 subtitle: None,
                 picking: None,
@@ -3108,6 +3126,34 @@ impl App {
     }
 
     /// Play a video file like the disc's main movie: languages, resume tracking, no writes.
+    /// The PIN allowed the video of the start options to the end: unlock for the rest of
+    /// it + `usage::WATCH_EXTRA_SECS` and lock as soon as it isn't playing any more
+    /// (`track_usage_and_limits`).
+    fn watch_to_end(&mut self) {
+        let Screen::VideoChoose(menu) = std::mem::replace(&mut self.screen, Screen::Home) else {
+            return;
+        };
+        let VideoMenu {
+            back,
+            entry,
+            position,
+            tracks,
+            ..
+        } = *menu;
+        let Some(t) = tracks else { return };
+        let Some(duration) = t.duration else { return };
+        self.start_video(back, entry, position, t.audio, t.subtitle);
+        if matches!(self.screen, Screen::Playing { .. }) {
+            let secs = crate::usage::watch_to_end_secs(duration, position);
+            let screen_id = self.config().0.screen_id;
+            log::info!("allowed to the end with the PIN: {secs} s, then locked");
+            self.tracker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .watch_to_end(&screen_id, chrono::Local::now(), secs);
+        }
+    }
+
     /// `audio_track` / `subtitle_track`: chosen in the start options.
     fn start_video(
         &mut self,
@@ -3540,14 +3586,14 @@ impl App {
         };
 
         // The buttons at the top right ("up" from the top row), left to right: home screens
-        // (only with more than one), exit, and lock (only with a PIN, so nobody gets locked
-        // out).
+        // (only with more than one), exit, and lock (always; without a PIN, only the admin
+        // panel unlocks again, which the lock screen says).
         let has_pin = config.parental.pin_hash.is_some();
         let several = config.screens.len() > 1;
         let buttons: Vec<TopButton> = [
             several.then_some(TopButton::Screens),
             config.power.enabled.then_some(TopButton::Exit),
-            has_pin.then_some(TopButton::Lock),
+            Some(TopButton::Lock),
         ]
         .into_iter()
         .flatten()
@@ -3770,8 +3816,7 @@ impl App {
         };
         // Home screens: left of the exit button.
         if several {
-            let rect =
-                button((size + 24.0 * s) * (has_pin as u8 + config.power.enabled as u8) as f32);
+            let rect = button((size + 24.0 * s) * (1 + config.power.enabled as u8) as f32);
             let response = ui.interact(
                 rect,
                 ui.make_persistent_id("screens-button"),
@@ -3794,9 +3839,9 @@ impl App {
                 return;
             }
         }
-        // Exit: left of the lock button (or in its place without a PIN).
+        // Exit: left of the lock button.
         if config.power.enabled {
-            let rect = button(if has_pin { size + 24.0 * s } else { 0.0 });
+            let rect = button(size + 24.0 * s);
             let response = ui.interact(rect, ui.make_persistent_id("exit-button"), Sense::click());
             let focused = home && (self.top_focus == Some(TopButton::Exit) || response.hovered());
             paint_power_button(ui.painter(), rect, focused, s);
@@ -3825,7 +3870,7 @@ impl App {
                 }
             }
         }
-        if has_pin {
+        {
             let rect = button(0.0);
             let response = ui.interact(rect, ui.make_persistent_id("lock-button"), Sense::click());
             let focused = home && (self.top_focus == Some(TopButton::Lock) || response.hovered());
@@ -4849,7 +4894,9 @@ impl App {
         {
             match rx.try_recv() {
                 Ok(result) => {
-                    t.list = result.unwrap_or_default();
+                    let found = result.unwrap_or_default();
+                    t.list = found.tracks;
+                    t.duration = found.duration;
                     t.probe = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -4908,7 +4955,8 @@ impl App {
             return;
         }
 
-        let items = video_items(menu.position, menu.tracks.as_ref());
+        let pin_set = self.config().0.parental.pin_hash.is_some();
+        let items = video_items(menu.position, menu.tracks.as_ref(), pin_set);
         let last = items.len() - 1;
         let mut selected = menu.selected.min(last);
         // "Reading …" can't be chosen: step over it.
@@ -4948,6 +4996,26 @@ impl App {
                 VideoItem::Play => MenuItem::new(tr!("Play"), ""),
                 VideoItem::Subtitles => track_row(TrackKind::Subtitle, tr!("Subtitles")),
                 VideoItem::Audio => track_row(TrackKind::Audio, tr!("Audio")),
+                VideoItem::WatchToEnd => {
+                    let duration = menu.tracks.as_ref().and_then(|t| t.duration);
+                    let allowed = crate::usage::watch_to_end_secs(
+                        duration.unwrap_or_default(),
+                        menu.position,
+                    );
+                    MenuItem::new(
+                        match menu.position {
+                            Some(p) => tr!(
+                                "Watch from {time} to the end, then lock",
+                                time = resume::format_time(p)
+                            ),
+                            None => tr!("Watch to the end, then lock").into(),
+                        },
+                        tr!(
+                            "PIN needed. Allows {time} (the rest + 5 min), then locks.",
+                            time = resume::format_time(allowed as f64)
+                        ),
+                    )
+                }
                 VideoItem::Reading => MenuItem {
                     enabled: false,
                     ..MenuItem::new(tr!("Reading subtitles and audio tracks…"), "")
@@ -4984,6 +5052,14 @@ impl App {
             }
             Some(VideoItem::Back) => {
                 self.screen = Screen::Browse(menu.back);
+                return;
+            }
+            Some(VideoItem::WatchToEnd) => {
+                // Only a parent may allow it; the menu stays below the PIN pad.
+                self.exit_view = Some(LockView::for_purpose(Purpose::WatchToEnd {
+                    name: menu.entry.name.clone(),
+                }));
+                self.screen = Screen::VideoChoose(menu);
                 return;
             }
             Some(VideoItem::Resume(_) | VideoItem::Beginning | VideoItem::Play) => *menu,

@@ -22,6 +22,16 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(30);
 const PIN_WAIT_SECS: i64 = 5;
 /// … and the longest wait when doubling.
 const PIN_WAIT_MAX_SECS: i64 = 3600;
+/// "Watch to the end": time on top of the rest of the video (pausing, a short rewind);
+/// it isn't more, so rewinding over and over doesn't give endless watching.
+pub const WATCH_EXTRA_SECS: i64 = 5 * 60;
+
+/// How long "watch to the end" unlocks: the rest of the video from `start` plus
+/// `WATCH_EXTRA_SECS`.
+pub fn watch_to_end_secs(duration: f64, start: Option<f64>) -> i64 {
+    let rest = (duration - start.unwrap_or(0.0)).max(0.0);
+    rest.ceil() as i64 + WATCH_EXTRA_SECS
+}
 
 /// Usage of one home screen.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -32,6 +42,9 @@ pub struct ScreenUsage {
     /// Unix time until which an unlock lifts the limits.
     pub unlocked_until: Option<i64>,
     pub locked_by_parent: bool,
+    /// "Watch to the end" runs: lock as soon as the video is over or left (also after a
+    /// restart in between).
+    pub lock_when_done: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -112,7 +125,24 @@ impl Tracker {
         let path = store::usage_path();
         let mut stored: Stored = path.as_deref().and_then(store::load).unwrap_or_default();
         stored.take_over_old_format();
-        Self::with(stored, path)
+        let mut tracker = Self::with(stored, path);
+        tracker.lock_unfinished_videos();
+        tracker
+    }
+
+    /// The media center stopped during "watch to the end": that video is over now.
+    fn lock_unfinished_videos(&mut self) {
+        let pending: Vec<String> = self
+            .stored
+            .screens
+            .iter()
+            .filter(|(_, s)| s.lock_when_done)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending {
+            log::info!("locking {id}: a video allowed to the end was interrupted");
+            self.lock(&id);
+        }
     }
 
     /// Not saved anywhere (tests).
@@ -216,7 +246,30 @@ impl Tracker {
         let s = self.screen_mut(screen);
         s.unlocked_until = Some(until);
         s.locked_by_parent = false;
+        // A parent's own unlock replaces a "watch to the end".
+        s.lock_when_done = false;
         self.save_now();
+    }
+
+    /// "Watch to the end" (PIN): unlocked for `secs` (`watch_to_end_secs`), locked when the
+    /// video is over (`video_done`).
+    pub fn watch_to_end(&mut self, screen: &str, now: DateTime<Local>, secs: i64) {
+        let s = self.screen_mut(screen);
+        s.unlocked_until = Some(now.timestamp() + secs.max(0));
+        s.locked_by_parent = false;
+        s.lock_when_done = true;
+        self.save_now();
+    }
+
+    pub fn lock_when_done(&self, screen: &str) -> bool {
+        self.screen(screen).is_some_and(|s| s.lock_when_done)
+    }
+
+    /// The video of a "watch to the end" is over or was left: lock.
+    pub fn video_done(&mut self, screen: &str) {
+        if self.lock_when_done(screen) {
+            self.lock(screen);
+        }
     }
 
     /// End an unlock early: the normal limits apply again (doesn't lock by itself).
@@ -230,6 +283,7 @@ impl Tracker {
         let s = self.screen_mut(screen);
         s.locked_by_parent = true;
         s.unlocked_until = None;
+        s.lock_when_done = false;
         self.save_now();
     }
 
@@ -306,6 +360,61 @@ mod tests {
     }
 
     #[test]
+    fn watch_to_end_allows_the_rest_plus_five_minutes() {
+        assert_eq!(watch_to_end_secs(5400.0, None), 5400 + 300);
+        assert_eq!(watch_to_end_secs(5400.0, Some(3600.4)), 1800 + 300);
+        // A start past the end (or a wrong duration) still gives only the extra time.
+        assert_eq!(watch_to_end_secs(100.0, Some(500.0)), 300);
+    }
+
+    #[test]
+    fn watch_to_end_locks_when_the_video_is_done() {
+        let mut t = Tracker::with(Stored::default(), None);
+        let now = Local::now();
+        t.lock("kids"); // time up or locked before: the PIN lifts it for the video
+        t.watch_to_end("kids", now, 600);
+        assert!(!t.locked_by_parent("kids"));
+        assert_eq!(t.unlocked_until("kids"), Some(now.timestamp() + 600));
+        assert!(t.lock_when_done("kids"));
+        t.video_done("teen"); // another home screen: nothing
+        assert!(!t.locked_by_parent("teen"));
+        t.video_done("kids");
+        assert!(t.locked_by_parent("kids"));
+        assert_eq!(t.unlocked_until("kids"), None);
+        assert!(!t.lock_when_done("kids"));
+        // Without a "watch to the end", a video's end locks nothing.
+        t.unlock("kids", now, Some(30));
+        t.video_done("kids");
+        assert!(!t.locked_by_parent("kids"));
+    }
+
+    #[test]
+    fn a_parents_unlock_replaces_watch_to_end() {
+        let mut t = Tracker::with(Stored::default(), None);
+        t.watch_to_end("kids", Local::now(), 600);
+        t.unlock("kids", Local::now(), Some(60));
+        t.video_done("kids");
+        assert!(!t.locked_by_parent("kids"));
+    }
+
+    #[test]
+    fn an_interrupted_watch_to_end_locks_at_the_next_start() {
+        let mut stored = Stored::default();
+        stored.screens.insert(
+            "kids".into(),
+            ScreenUsage {
+                unlocked_until: Some(i64::MAX / 2),
+                lock_when_done: true,
+                ..Default::default()
+            },
+        );
+        let mut t = Tracker::with(stored, None);
+        t.lock_unfinished_videos();
+        assert!(t.locked_by_parent("kids"));
+        assert_eq!(t.unlocked_until("kids"), None);
+    }
+
+    #[test]
     fn usage_unlock_and_lock_per_home_screen() {
         let mut t = Tracker::with(Stored::default(), None);
         let day = crate::config::parse_date("2026-11-07").unwrap();
@@ -378,6 +487,7 @@ mod tests {
                 days: [("2026-11-07".to_string(), 120)].into(),
                 unlocked_until: Some(1_800_000_000),
                 locked_by_parent: true,
+                lock_when_done: true,
             },
         );
         stored.active = Some("kids".into());

@@ -126,7 +126,8 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
     mouse); after the right PIN: 30 more minutes, 1 more hour or rest of today. Without a PIN:
     "A parent can unlock it in the admin panel". In the last 5 minutes a countdown ("Time left 4:32",
     red in the last minute) shows in the top-right corner.
-  - Lock button (padlock, top right of the home screen, only when a PIN is set): locks at
+  - Lock button (padlock, top right of the home screen, always shown; without a PIN only the
+    admin panel unlocks again): locks at
     once; reachable with "up" from the top row.
   - Admin panel → Parental control → Status: locked/unlocked, used today, time left, unlock
     (30 min / 1 h / rest of today), "End unlock" (back to the time limits; locks only if the
@@ -272,7 +273,15 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   something to continue (SNES: `resume` on and RetroArch's `<rom>.state.auto` exists,
   `emulator::snes_auto_state`; restart = `savestate_auto_load` off, the state is replaced at
   the end, battery saves stay. DOS: `keep_saves` on and a private copy exists; restart = a
-  fresh copy, which drops the game's saves), otherwise only "Start game". A short press
+  fresh copy, which drops the game's saves), otherwise only "Start game".
+  **Watch to the end** (video menu, only with a PIN and a known length): "Watch to the end,
+  then lock" / "Watch from h:mm:ss to the end, then lock" asks for the PIN
+  (`Purpose::WatchToEnd`), then unlocks for the rest of the video + 5 min
+  (`usage::watch_to_end_secs`, so rewinding can't stretch it) and sets
+  `ScreenUsage.lock_when_done`: as soon as no video plays any more (end, back, home button,
+  crash) the home screen is locked (`Tracker::video_done`, checked in
+  `track_usage_and_limits`); still set at the next start (restart, crash) = lock at once. A
+  parent's own unlock clears it. The probe also reports the length (`CURATOR-DURATION`). A short press
   works as before. Menus (`paint_menu`) scroll when they are taller than the screen.
 - **Languages (implemented, `src/i18n.rs`):** English and German. `home.language`: `auto`
   (default: `LC_ALL` / `LC_MESSAGES` / `LANG`, then the `LANGUAGE` list as in gettext;

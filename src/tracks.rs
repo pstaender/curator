@@ -18,6 +18,10 @@ use crate::tr;
 pub const PROBE_SCRIPT_NAME: &str = "curator-tracks.lua";
 pub const PROBE_SCRIPT: &str = r#"-- curator: print the track list and quit (start options).
 mp.register_event("file-loaded", function()
+    local duration = mp.get_property_number("duration")
+    if duration then
+        io.write("CURATOR-DURATION " .. string.format("%.3f", duration) .. "\n")
+    end
     local list = require("mp.utils").format_json(mp.get_property_native("track-list"))
     io.write("CURATOR-TRACKS " .. (list or "[]") .. "\n")
     io.flush()
@@ -26,6 +30,24 @@ end)
 mp.register_event("end-file", function() mp.command("quit") end)
 "#;
 const MARKER: &str = "CURATOR-TRACKS ";
+const DURATION_MARKER: &str = "CURATOR-DURATION ";
+
+/// What the probe found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Probe {
+    pub tracks: Vec<Track>,
+    /// Length in seconds, if mpv knows it.
+    pub duration: Option<f64>,
+}
+
+/// The length from the probe's output (a positive, finite number only).
+pub fn parse_duration(output: &str) -> Option<f64> {
+    output
+        .lines()
+        .find_map(|l| l.strip_prefix(DURATION_MARKER))
+        .and_then(|d| d.trim().parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d > 0.0)
+}
 /// A file on a slow network share may take a moment; then the options go without tracks.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -119,13 +141,13 @@ pub fn parse(output: &str) -> Result<Vec<Track>, String> {
         .collect())
 }
 
-/// Read the tracks of `file` (call it in a thread; it waits for mpv).
+/// Read the tracks and length of `file` (call it in a thread; it waits for mpv).
 pub fn probe(
     file: &Path,
     audio_languages: &[String],
     subtitle_languages: &[String],
     cache_dir: &Path,
-) -> Result<Vec<Track>, String> {
+) -> Result<Probe, String> {
     let mut cmd = crate::player::probe_tracks_command(
         file,
         &cache_dir.join(PROBE_SCRIPT_NAME),
@@ -158,7 +180,11 @@ pub fn probe(
             }
         }
     }
-    parse(&reader.join().unwrap_or_default())
+    let output = reader.join().unwrap_or_default();
+    Ok(Probe {
+        tracks: parse(&output)?,
+        duration: parse_duration(&output),
+    })
 }
 
 /// Tracks of one kind.
@@ -302,6 +328,17 @@ mod tests {
         let subs = of_kind(&tracks, TrackKind::Subtitle);
         assert!(subs[0].forced && !subs[0].external);
         assert!(subs[1].external && subs[1].selected);
+    }
+
+    #[test]
+    fn duration() {
+        assert_eq!(
+            parse_duration("CURATOR-DURATION 5400.120\nCURATOR-TRACKS []"),
+            Some(5400.12)
+        );
+        assert_eq!(parse_duration("CURATOR-TRACKS []"), None);
+        assert_eq!(parse_duration("CURATOR-DURATION nan"), None);
+        assert_eq!(parse_duration("CURATOR-DURATION 0"), None);
     }
 
     #[test]

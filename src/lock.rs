@@ -71,6 +71,10 @@ pub enum Purpose {
         id: String,
         name: String,
     },
+    /// Allow a video to the end (time for its rest + 5 min), then lock.
+    WatchToEnd {
+        name: String,
+    },
 }
 
 /// What the lock screen needs to show.
@@ -122,6 +126,10 @@ impl LockView {
             Purpose::Switch { name, .. } => (
                 tr!("Switch to “{name}”", name = name),
                 tr!("Enter the PIN to switch the home screen. Back: cancel.").into(),
+            ),
+            Purpose::WatchToEnd { name } => (
+                tr!("Allow “{name}” to the end", name = name),
+                tr!("Enter the PIN to allow it. Then the media center locks. Back: cancel.").into(),
             ),
         })
     }
