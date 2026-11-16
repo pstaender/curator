@@ -1,0 +1,550 @@
+{
+  "tv": [
+    {
+      "id": "das-erste",
+      "name": "Das Erste",
+      "group": "Nationwide",
+      "url": "https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/das-erste-de.png"
+    },
+    {
+      "id": "zdf",
+      "name": "ZDF",
+      "group": "Nationwide",
+      "url": "https://zdf-hls-15.akamaized.net/hls/live/2016498/de/high/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/zdf-de.png"
+    },
+    {
+      "id": "kika",
+      "name": "KiKA",
+      "group": "Nationwide",
+      "url": "https://kikageohls.akamaized.net/hls/live/2022693/livetvkika_de/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/kika-de.png"
+    },
+    {
+      "id": "3sat",
+      "name": "3sat",
+      "group": "Nationwide",
+      "url": "https://zdf-hls-18.akamaized.net/hls/live/2016501/dach/high/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/3sat-de.png"
+    },
+    {
+      "id": "arte",
+      "name": "ARTE",
+      "group": "Nationwide",
+      "url": "https://artesimulcast.akamaized.net/hls/live/2030993/artelive_de/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/arte-de.png"
+    },
+    {
+      "id": "arte-fr",
+      "name": "ARTE (français)",
+      "group": "Nationwide",
+      "url": "https://artesimulcast.akamaized.net/hls/live/2031003/artelive_fr/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/arte-de.png"
+    },
+    {
+      "id": "zdfneo",
+      "name": "ZDFneo",
+      "group": "Nationwide",
+      "url": "https://zdf-hls-16.akamaized.net/hls/live/2016499/de/high/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/zdf-neo-de.png"
+    },
+    {
+      "id": "zdfinfo",
+      "name": "ZDFinfo",
+      "group": "Nationwide",
+      "url": "https://zdf-hls-17.akamaized.net/hls/live/2016500/de/high/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/zdf-info-de.png"
+    },
+    {
+      "id": "one",
+      "name": "ONE",
+      "group": "Nationwide",
+      "url": "https://mcdn-one.ard.de/ardone/hls/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/one-de.png"
+    },
+    {
+      "id": "ard-alpha",
+      "name": "ARD alpha",
+      "group": "Nationwide",
+      "url": "https://mcdn.br.de/br/fs/ard_alpha/hls/de/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/ard-alpha-de.png"
+    },
+    {
+      "id": "tagesschau24",
+      "name": "tagesschau24",
+      "group": "Nationwide",
+      "url": "https://tagesschau.akamaized.net/hls/live/2020115/tagesschau/tagesschau_1/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/tagesschau24-de.png"
+    },
+    {
+      "id": "phoenix",
+      "name": "phoenix",
+      "group": "Nationwide",
+      "url": "https://zdf-hls-19.akamaized.net/hls/live/2016502/de/high/master.m3u8",
+      "plate": "#FFFFFF",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/phoenix-de.png"
+    },
+    {
+      "id": "dw",
+      "name": "DW",
+      "group": "Nationwide",
+      "url": "https://dwamdstream111.akamaized.net/hls/live/2017972/dwstream111/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/dw-de.png"
+    },
+    {
+      "id": "br-nord",
+      "name": "BR Nord",
+      "group": "Regional",
+      "url": "https://mcdn.br.de/br/fs/bfs_nord/hls/de/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/br-fernsehen-de.png"
+    },
+    {
+      "id": "br-sued",
+      "name": "BR Süd",
+      "group": "Regional",
+      "url": "https://mcdn.br.de/br/fs/bfs_sued/hls/de/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/br-sud-de.png"
+    },
+    {
+      "id": "hr",
+      "name": "hr",
+      "group": "Regional",
+      "url": "https://hrhls.akamaized.net/hls/live/2024525/hrhls/master.m3u8",
+      "plate": "#FFFFFF",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hr-de.png"
+    },
+    {
+      "id": "mdr-sachsen",
+      "name": "MDR Sachsen",
+      "group": "Regional",
+      "url": "https://mdrtvsnhls.akamaized.net/hls/live/2016928/mdrtvsn/master.m3u8",
+      "plate": "#FFFFFF",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/mdr-de.png"
+    },
+    {
+      "id": "mdr-sachsen-anhalt",
+      "name": "MDR Sachsen-Anhalt",
+      "group": "Regional",
+      "url": "https://mdrtvsahls.akamaized.net/hls/live/2016879/mdrtvsa/master.m3u8",
+      "plate": "#FFFFFF",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/mdr-sachsen-anhalt-de.png"
+    },
+    {
+      "id": "mdr-thueringen",
+      "name": "MDR Thüringen",
+      "group": "Regional",
+      "url": "https://mdrtvthhls.akamaized.net/hls/live/2016880/mdrtvth/master.m3u8",
+      "plate": "#FFFFFF",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/mdr-thuringen-de.png"
+    },
+    {
+      "id": "ndr-niedersachsen",
+      "name": "NDR Niedersachsen",
+      "group": "Regional",
+      "url": "https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_nds/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/ndr-de.png"
+    },
+    {
+      "id": "ndr-hamburg",
+      "name": "NDR Hamburg",
+      "group": "Regional",
+      "url": "https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_hh/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/ndr-hamburg-de.png"
+    },
+    {
+      "id": "ndr-mv",
+      "name": "NDR Mecklenburg-Vorpommern",
+      "group": "Regional",
+      "url": "https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_mv/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/ndr-mecklenburg-vorpommern-de.png"
+    },
+    {
+      "id": "ndr-sh",
+      "name": "NDR Schleswig-Holstein",
+      "group": "Regional",
+      "url": "https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_sh/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/ndr-schleswig-holstein-de.png"
+    },
+    {
+      "id": "rbb-berlin",
+      "name": "rbb Berlin",
+      "group": "Regional",
+      "url": "https://rbb-hls-berlin.akamaized.net/hls/live/2017824/rbb_berlin/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/rbb-berlin-de.png"
+    },
+    {
+      "id": "rbb-brandenburg",
+      "name": "rbb Brandenburg",
+      "group": "Regional",
+      "url": "https://rbb-hls-brandenburg.akamaized.net/hls/live/2017825/rbb_brandenburg/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/rbb-brandenburg-de.png"
+    },
+    {
+      "id": "sr",
+      "name": "SR",
+      "group": "Regional",
+      "url": "https://srfs.akamaized.net/hls/live/689649/srfsgeo/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/sr-fernsehen-de.png"
+    },
+    {
+      "id": "swr-bw",
+      "name": "SWR Baden-Württemberg",
+      "group": "Regional",
+      "url": "https://swrbwd-hls.akamaized.net/hls/live/2018672/swrbwd/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/swr-bw-de.png"
+    },
+    {
+      "id": "swr-rp",
+      "name": "SWR Rheinland-Pfalz",
+      "group": "Regional",
+      "url": "https://swrrpd-hls.akamaized.net/hls/live/2018676/swrrpd/master.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/swr-de.png"
+    },
+    {
+      "id": "wdr",
+      "name": "WDR",
+      "group": "Regional",
+      "url": "https://wdrfs247.akamaized.net/hls/live/681509/wdr_msl4_fs247/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-de.png"
+    },
+    {
+      "id": "wdr-aachen",
+      "name": "WDR Lokalzeit Aachen",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018019/wdrlz_aachen/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-aachen-de.png"
+    },
+    {
+      "id": "wdr-bergisches-land",
+      "name": "WDR Lokalzeit Bergisches Land",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018028/wdrlz_wuppertal/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-wuppertal-de.png"
+    },
+    {
+      "id": "wdr-bonn",
+      "name": "WDR Lokalzeit Bonn",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018021/wdrlz_bonn/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-bonn-de.png"
+    },
+    {
+      "id": "wdr-dortmund",
+      "name": "WDR Lokalzeit Dortmund",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018022/wdrlz_dortmund/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-dortmund-de.png"
+    },
+    {
+      "id": "wdr-duisburg",
+      "name": "WDR Lokalzeit Duisburg",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018024/wdrlz_duisburg/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-duisburg-de.png"
+    },
+    {
+      "id": "wdr-duesseldorf",
+      "name": "WDR Lokalzeit Düsseldorf",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018023/wdrlz_duesseldorf/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-dusseldorf-de.png"
+    },
+    {
+      "id": "wdr-muensterland",
+      "name": "WDR Lokalzeit Münsterland",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018025/wdrlz_muensterland/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-munster-de.png"
+    },
+    {
+      "id": "wdr-owl",
+      "name": "WDR Lokalzeit Ostwestfalen-Lippe",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018026/wdrlz_bielefeld/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-bielefeld-de.png"
+    },
+    {
+      "id": "wdr-ruhr",
+      "name": "WDR Lokalzeit Ruhr",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018027/wdrlz_essen/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-essen-de.png"
+    },
+    {
+      "id": "wdr-suedwestfalen",
+      "name": "WDR Lokalzeit Südwestfalen",
+      "group": "WDR Lokalzeit",
+      "url": "https://wdrlokalzeit.akamaized.net/hls/live/2018020/wdrlz_siegen/index.m3u8",
+      "plate": "#1D2433",
+      "logo_source": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/wdr-siegen-de.png"
+    }
+  ],
+  "radio": [
+    {
+      "id": "maus",
+      "name": "Die Maus",
+      "group": "WDR",
+      "url": "https://wdr-radio.ard-mcdn.de/wdr/radio/diemaus/hls/master.m3u8",
+      "plate": "#FF8200",
+      "logo_source": "https://www.wdrmaus.de/bilder/mediendb/maus_2015/hoeren/logos/DSmdM_Dein_Radio_16zu9_Kv_V1_Tuerkis.jpg"
+    },
+    {
+      "id": "bayern-1",
+      "name": "Bayern 1",
+      "group": "BR",
+      "url": "https://dispatcher.rndfnk.com/br/br1/obb/mp3/mid",
+      "plate": "#00A0D5",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:b366004f6196d70c?w=256"
+    },
+    {
+      "id": "bayern-2",
+      "name": "Bayern 2",
+      "group": "BR",
+      "url": "https://dispatcher.rndfnk.com/br/br2/live/mp3/mid",
+      "plate": "#FF6B00",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:5d72d15e88d309ec?w=256"
+    },
+    {
+      "id": "bayern-3",
+      "name": "Bayern 3",
+      "group": "BR",
+      "url": "https://dispatcher.rndfnk.com/br/br3/live/mp3/mid",
+      "plate": "#94C01C",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:52fd25fc45de7c6a?w=256"
+    },
+    {
+      "id": "br-klassik",
+      "name": "BR-Klassik",
+      "group": "BR",
+      "url": "https://dispatcher.rndfnk.com/br/brklassik/live/mp3/mid",
+      "plate": "#E2002C",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:476e47d76c4bbf78?w=256"
+    },
+    {
+      "id": "deutschlandfunk",
+      "name": "Deutschlandfunk",
+      "group": "Deutschlandradio",
+      "url": "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3",
+      "plate": "#169FFF",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:4f598a4027c2a3d8?w=256"
+    },
+    {
+      "id": "deutschlandfunk-kultur",
+      "name": "Deutschlandfunk Kultur",
+      "group": "Deutschlandradio",
+      "url": "https://st02.sslstream.dlf.de/dlf/02/128/mp3/stream.mp3",
+      "plate": "#FF7900",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:6ef3c578c7660de2?w=256"
+    },
+    {
+      "id": "deutschlandfunk-nova",
+      "name": "Deutschlandfunk Nova",
+      "group": "Deutschlandradio",
+      "url": "https://st03.sslstream.dlf.de/dlf/03/128/mp3/stream.mp3",
+      "plate": "#55CD83",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:80e714692e23d302?w=256"
+    },
+    {
+      "id": "hr1",
+      "name": "hr1",
+      "group": "HR",
+      "url": "https://dispatcher.rndfnk.com/hr/hr1/live/mp3/128/stream.mp3",
+      "plate": "#E0AE00",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:9afb82e0cabb6596?w=256"
+    },
+    {
+      "id": "hr2",
+      "name": "hr2-kultur",
+      "group": "HR",
+      "url": "https://dispatcher.rndfnk.com/hr/hr2/live/mp3/128/stream.mp3",
+      "plate": "#EC6602",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:74ef53f123febb76?w=256"
+    },
+    {
+      "id": "hr3",
+      "name": "hr3",
+      "group": "HR",
+      "url": "https://dispatcher.rndfnk.com/hr/hr3/live/mp3/128/stream.mp3",
+      "plate": "#D60016",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:0422c128b1daeec5?w=256"
+    },
+    {
+      "id": "hr4",
+      "name": "hr4",
+      "group": "HR",
+      "url": "https://dispatcher.rndfnk.com/hr/hr4/live/mp3/128/stream.mp3",
+      "plate": "#168378",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:ea361039589f3025?w=256"
+    },
+    {
+      "id": "hr-info",
+      "name": "hr INFO",
+      "group": "HR",
+      "url": "https://dispatcher.rndfnk.com/hr/hrinfo/live/mp3/128/stream.mp3",
+      "plate": "#004B80",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:e5b9e49b959245a3?w=256"
+    },
+    {
+      "id": "mdr-sachsen",
+      "name": "MDR Sachsen",
+      "group": "MDR",
+      "url": "https://mdr-284280-0.sslcast.mdr.de/mdr/284280/0/mp3/high/stream.mp3",
+      "plate": "#76B72A",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:57e642be27842c3b?w=256"
+    },
+    {
+      "id": "mdr-jump",
+      "name": "MDR Jump",
+      "group": "MDR",
+      "url": "https://mdr-284320-0.sslcast.mdr.de/mdr/284320/0/mp3/high/stream.mp3",
+      "plate": "#393F65",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:b9f293afcec1f2db?w=256"
+    },
+    {
+      "id": "mdr-kultur",
+      "name": "MDR Kultur",
+      "group": "MDR",
+      "url": "https://mdr-284310-0.sslcast.mdr.de/mdr/284310/0/mp3/high/stream.mp3",
+      "plate": "#B80F5E",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:97d72835e3682967?w=256"
+    },
+    {
+      "id": "ndr-1-niedersachsen",
+      "name": "NDR 1 Niedersachsen",
+      "group": "NDR",
+      "url": "https://icecast.ndr.de/ndr/ndr1niedersachsen/hannover/mp3/128/stream.mp3",
+      "plate": "#F06600",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:1e7b9482e27c7727?w=256"
+    },
+    {
+      "id": "ndr-2",
+      "name": "NDR 2",
+      "group": "NDR",
+      "url": "https://icecast.ndr.de/ndr/ndr2/niedersachsen/mp3/128/stream.mp3",
+      "plate": "#DF321C",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:6eb6065b70582294?w=256"
+    },
+    {
+      "id": "ndr-kultur",
+      "name": "NDR Kultur",
+      "group": "NDR",
+      "url": "https://icecast.ndr.de/ndr/ndrkultur/live/mp3/128/stream.mp3",
+      "plate": "#B63929",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:7dcf020b979ef461?w=256"
+    },
+    {
+      "id": "n-joy",
+      "name": "N-JOY",
+      "group": "NDR",
+      "url": "https://icecast.ndr.de/ndr/njoy/live/mp3/128/stream.mp3",
+      "plate": "#A0BB16",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:f90ad74a0867c9a6?w=256"
+    },
+    {
+      "id": "swr1-bw",
+      "name": "SWR1 Baden-Württemberg",
+      "group": "SWR",
+      "url": "https://dispatcher.rndfnk.com/swr/swr1/bw/mp3/128/stream.mp3",
+      "plate": "#FFD200",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:fcd6835b90ee9466?w=256"
+    },
+    {
+      "id": "swr-kultur",
+      "name": "SWR Kultur",
+      "group": "SWR",
+      "url": "https://liveradio.swr.de/sw282p3/swr2/play.mp3",
+      "plate": "#000000",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:5c98eff96d9dab94?w=256"
+    },
+    {
+      "id": "swr3",
+      "name": "SWR3",
+      "group": "SWR",
+      "url": "https://dispatcher.rndfnk.com/swr/swr3/live/mp3/128/stream.mp3",
+      "plate": "#ED0037",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:b28c3ee884d87574?w=256"
+    },
+    {
+      "id": "swr4-bw",
+      "name": "SWR4 Baden-Württemberg",
+      "group": "SWR",
+      "url": "https://dispatcher.rndfnk.com/swr/swr4/bw/mp3/128/stream.mp3",
+      "plate": "#93C030",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:f607d39888879ec7?w=256"
+    },
+    {
+      "id": "1live",
+      "name": "1LIVE",
+      "group": "WDR",
+      "url": "https://wdr-1live-live.icecastssl.wdr.de/wdr/1live/live/mp3/128/stream.mp3",
+      "plate": "#FF0099",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:7540ae75718e3678?w=256"
+    },
+    {
+      "id": "wdr-2",
+      "name": "WDR 2",
+      "group": "WDR",
+      "url": "https://wdr-wdr2-rheinland.icecastssl.wdr.de/wdr/wdr2/rheinland/mp3/128/stream.mp3",
+      "plate": "#E10028",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:eb99edbd0aefbd2b?w=256"
+    },
+    {
+      "id": "wdr-3",
+      "name": "WDR 3",
+      "group": "WDR",
+      "url": "https://wdr-wdr3-live.icecastssl.wdr.de/wdr/wdr3/live/mp3/128/stream.mp3",
+      "plate": "#BBC000",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:e416191fc7e2c8ad?w=256"
+    },
+    {
+      "id": "wdr-4",
+      "name": "WDR 4",
+      "group": "WDR",
+      "url": "https://wdr-wdr4-live.icecastssl.wdr.de/wdr/wdr4/live/mp3/128/stream.mp3",
+      "plate": "#F4A018",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:fcec12c2709a6838?w=256"
+    },
+    {
+      "id": "wdr-5",
+      "name": "WDR 5",
+      "group": "WDR",
+      "url": "https://wdr-wdr5-live.icecastssl.wdr.de/wdr/wdr5/live/mp3/128/stream.mp3",
+      "plate": "#78B41E",
+      "logo_source": "https://api.ardmediathek.de/image-service/images/urn:ard:image:12f8c3d399dfb6d8?w=256"
+    }
+  ]
+}

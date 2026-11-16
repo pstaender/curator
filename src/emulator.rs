@@ -499,6 +499,19 @@ pub fn retroarch_cfg(
         ("video_fullscreen", "true".into()),
         ("video_windowed_fullscreen", "true".into()),
         ("video_vsync", "true".into()),
+        // Less input delay: the CPU waits for the GPU each frame, at most two frames queued,
+        // input read as late as possible, and one frame "preemptive" (run-ahead: the core
+        // runs the frame again only when the input changed; Snes9x supports it; it hides
+        // one of the frames SNES games react late by themselves).
+        ("video_hard_sync", "true".into()),
+        ("video_hard_sync_frames", "0".into()),
+        ("video_max_swapchain_images", "2".into()),
+        ("input_poll_type_behavior", "2".into()),
+        ("preemptive_frames_enable", "true".into()),
+        ("run_ahead_enabled", "false".into()),
+        ("run_ahead_frames", "1".into()),
+        ("preemptive_frames_hide_warnings", "true".into()),
+        ("run_ahead_hide_warnings", "true".into()),
         ("video_smooth", "false".into()),
         ("video_font_enable", "false".into()),
         // 20 = "Config": use video_aspect_ratio.
@@ -909,6 +922,8 @@ mod tests {
             "savefiles_in_content_dir = \"false\"",
             "savestate_auto_save = \"true\"",
             "stdin_cmd_enable = \"true\"",
+            "preemptive_frames_enable = \"true\"",
+            "video_max_swapchain_images = \"2\"",
             "quit_press_twice = \"false\"",
             "global_core_options = \"true\"",
             "libretro_directory = \"/cores\"",

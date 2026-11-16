@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use crate::audio::AudioPlayer;
+use crate::broadcast::{Channel, Kind as ChannelKind};
 use crate::config::{FolderSettings, View};
 use crate::control::SharedConfig;
 use crate::control::UiRequest;
@@ -104,6 +105,8 @@ enum Screen {
     Picture(PictureView),
     /// Built-in music player.
     Music(MusicView),
+    /// A radio station (the music player's sound, our own screen).
+    Radio(Box<RadioView>),
     /// A video's start options: resume or start over (played before), and after a long
     /// press also its subtitles and audio track.
     VideoChoose(Box<VideoMenu>),
@@ -170,6 +173,8 @@ enum TopButton {
 enum PlayKind {
     Disc,
     File,
+    /// A TV channel (mpv, switching channels itself: `broadcast::tv_script`).
+    Tv,
     Website,
     Program,
 }
@@ -177,7 +182,7 @@ enum PlayKind {
 impl PlayKind {
     /// Played by one of our media players (not a website or program window).
     fn is_media(self) -> bool {
-        matches!(self, PlayKind::Disc | PlayKind::File)
+        matches!(self, PlayKind::Disc | PlayKind::File | PlayKind::Tv)
     }
 }
 
@@ -190,6 +195,8 @@ enum RowKind {
     Games = 3,
     Programs = 4,
     Emulators = 5,
+    Tv = 6,
+    Radio = 7,
 }
 
 fn message(text: impl Into<String>) -> Screen {
@@ -570,6 +577,19 @@ impl MusicView {
     }
 }
 
+/// The radio screen: one of the home screen's stations, left / right for the others.
+struct RadioView {
+    stations: Vec<&'static Channel>,
+    index: usize,
+    player: AudioPlayer,
+}
+
+impl RadioView {
+    fn station(&self) -> &'static Channel {
+        self.stations[self.index]
+    }
+}
+
 /// Select the entry with this path (when coming back to the browser).
 fn select(mut browse: Browse, path: &std::path::Path) -> Browse {
     if let Some(i) = browse.entries.iter().position(|e| e.path == path) {
@@ -807,6 +827,10 @@ pub struct App {
     home_done: bool,
     /// Website logos by website id: file time of the loaded logo and its texture.
     logos: HashMap<String, (std::time::SystemTime, Option<egui::TextureHandle>)>,
+    /// TV / radio logos (built in), decoded when first shown.
+    channel_logos: HashMap<(ChannelKind, String), Option<egui::TextureHandle>>,
+    /// The TV channel on screen (mpv's media title), for the statistics.
+    tv_title: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
     logo_tx: Sender<(String, std::time::SystemTime, Result<Picture, String>)>,
     logo_rx: Receiver<(String, std::time::SystemTime, Result<Picture, String>)>,
     picture_tx: Sender<(PathBuf, Result<Picture, String>)>,
@@ -928,6 +952,8 @@ impl App {
             home_since: None,
             home_done: false,
             logos: HashMap::new(),
+            channel_logos: HashMap::new(),
+            tv_title: None,
             logo_tx,
             logo_rx,
             picture_tx,
@@ -1184,7 +1210,26 @@ impl App {
                 .map_or_else(|| id.to_string(), |f| f.name.clone())
         };
         match &self.screen {
+            Screen::Playing {
+                stopping: None,
+                kind: PlayKind::Tv,
+                ..
+            } => {
+                let title = self
+                    .tv_title
+                    .as_ref()
+                    .and_then(|t| t.lock().unwrap_or_else(|p| p.into_inner()).clone());
+                match title {
+                    Some(channel) => Some(Activity::new(Category::Tv, channel, "")),
+                    None => self.playing_activity.clone(),
+                }
+            }
             Screen::Playing { stopping: None, .. } => self.playing_activity.clone(),
+            Screen::Radio(view) => Some(Activity::new(
+                Category::Radio,
+                view.station().name.clone(),
+                "",
+            )),
             Screen::Music(view) => {
                 let index = view.start + view.player.state().playlist_pos.unwrap_or(0);
                 let track = view.tracks.get(index)?;
@@ -2100,6 +2145,10 @@ impl App {
                 view.player.stop();
                 Screen::Home
             }
+            Screen::Radio(mut view) => {
+                view.player.stop();
+                Screen::Home
+            }
             // Stop the player like Esc does; once it's gone, the home screen follows.
             Screen::Playing {
                 mut child,
@@ -2383,6 +2432,9 @@ impl App {
                         PlayKind::File => {
                             tr!("This file could not be played ({status}).", status = status)
                         }
+                        PlayKind::Tv => {
+                            tr!("TV could not be started ({status}).", status = status)
+                        }
                         PlayKind::Website => {
                             tr!(
                                 "The website could not be opened ({status}).",
@@ -2486,7 +2538,7 @@ impl App {
         let dt = self.last_tick.elapsed().as_secs_f64().min(5.0);
         self.last_tick = Instant::now();
         let active = self.lock.is_none()
-            && (self.saver.is_none() || matches!(self.screen, Screen::Music(_)))
+            && (self.saver.is_none() || matches!(self.screen, Screen::Music(_) | Screen::Radio(_)))
             && (!matches!(self.screen, Screen::Home)
                 || self.last_input.elapsed() < Duration::from_secs(60));
 
@@ -2598,6 +2650,21 @@ impl App {
         }
     }
 
+    /// Standby (the exit menu): the computer sleeps; after waking up everything goes on
+    /// (the time limits too; the time asleep isn't counted).
+    fn standby(&mut self) {
+        log::info!("going to standby (power button)");
+        self.screen = Screen::Home;
+        self.top_focus = None;
+        if let Err(e) = crate::power::suspend() {
+            log::warn!("standby failed: {e}");
+            self.screen = Screen::Message {
+                text: tr!("The computer could not go to standby: {error}", error = e),
+                back: None,
+            };
+        }
+    }
+
     /// Log out / shut down from the power button: with a PIN set, only after the PIN.
     fn power_action(&mut self, shutdown: bool, has_pin: bool) {
         self.top_focus = None;
@@ -2669,6 +2736,7 @@ impl App {
                 player::end_group(child.id());
             }
             Screen::Music(mut view) => view.player.stop(),
+            Screen::Radio(mut view) => view.player.stop(),
             _ => {}
         }
         self.tracker
@@ -2700,6 +2768,7 @@ impl App {
                 };
             }
             Screen::Music(mut view) => view.player.stop(),
+            Screen::Radio(mut view) => view.player.stop(),
             _ => {}
         }
     }
@@ -3120,6 +3189,93 @@ impl App {
     }
 
     /// Open a website in the locked-down browser window (`curator-web`).
+    /// TV: `channels[index]` fullscreen; mpv switches to the others itself.
+    fn open_tv(&mut self, channels: &[&'static Channel], index: usize) {
+        let Some(channel) = channels.get(index) else {
+            return;
+        };
+        let (config, _) = self.config();
+        let Some(cache) = store::prepare_player_cache() else {
+            self.screen = message(tr!("Could not start TV: no folder for the player's files"));
+            return;
+        };
+        let script = crate::broadcast::tv_script(
+            channels,
+            index,
+            tr!("Can't be played right now.  ↑ ↓: other channel   Esc: back"),
+        );
+        let script = match crate::broadcast::write_tv_script(&cache, &script) {
+            Ok(path) => path,
+            Err(e) => {
+                self.screen = message(tr!("Could not start TV: {error}", error = e));
+                return;
+            }
+        };
+        let socket = store::mpv_socket_path();
+        store::remove(&socket); // stale socket from an earlier run
+        let options = MovieOptions {
+            start_secs: None,
+            ipc_socket: Some(&socket),
+            audio_languages: &config.discs.audio_languages,
+            subtitle_languages: &config.discs.subtitle_languages,
+            cache_dir: Some(&cache),
+            audio_track: None,
+            subtitle_track: None,
+        };
+        let mut cmd = player::tv_command(&channel.url, &channel.name, &script, &options);
+        log::info!("TV {}: {cmd:?}", channel.id);
+        self.playing_activity = Some(Activity::new(Category::Tv, channel.name.clone(), ""));
+        self.screen = match cmd.spawn() {
+            Ok(child) => {
+                self.tv_title = Some(crate::broadcast::watch_title(socket));
+                Screen::Playing {
+                    child,
+                    started: Instant::now(),
+                    back: None,
+                    kind: PlayKind::Tv,
+                    stopping: None,
+                }
+            }
+            Err(e) => message(tr!("Could not start the player (mpv): {error}", error = e)),
+        };
+    }
+
+    /// Radio: `stations[index]` on the radio screen.
+    fn open_radio(&mut self, stations: Vec<&'static Channel>, index: usize) {
+        let Some(station) = stations.get(index) else {
+            return;
+        };
+        let ctx = self.ctx.clone();
+        self.screen = match AudioPlayer::start_stream(&station.url, move || ctx.request_repaint()) {
+            Ok(player) => Screen::Radio(Box::new(RadioView {
+                stations,
+                index,
+                player,
+            })),
+            Err(e) => message(e),
+        };
+    }
+
+    /// A TV or radio logo as a texture (decoded once).
+    fn channel_logo(
+        &mut self,
+        ctx: &egui::Context,
+        kind: ChannelKind,
+        id: &str,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(logo) = self.channel_logos.get(&(kind, id.to_string())) {
+            return logo.clone();
+        }
+        let logo = crate::broadcast::decode_logo(kind, id).map(|logo| {
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([logo.width, logo.height], &logo.rgba);
+            ctx.load_texture(format!("channel-{id}"), image, egui::TextureOptions::LINEAR)
+        });
+        self.channel_logos
+            .insert((kind, id.to_string()), logo.clone());
+        logo
+    }
+
     fn open_website(&mut self, site: &crate::config::WebsiteSettings) {
         let Some(helper) = self.web_helper.clone() else {
             return;
@@ -3660,6 +3816,8 @@ impl eframe::App for App {
         self.mpris.set_status(match &self.screen {
             Screen::Music(view) if view.player.state().paused => PlayStatus::Paused,
             Screen::Music(_) => PlayStatus::Playing,
+            Screen::Radio(view) if view.player.state().paused => PlayStatus::Paused,
+            Screen::Radio(_) => PlayStatus::Playing,
             Screen::Playing { kind, .. } if kind.is_media() => PlayStatus::Playing,
             _ => PlayStatus::Stopped,
         });
@@ -3670,7 +3828,7 @@ impl eframe::App for App {
         if power_enabled {
             // Ctrl+Q: like the exit button (asks first; with a PIN, the PIN).
             if keys.quit && matches!(self.screen, Screen::Home) {
-                self.screen = Screen::ConfirmExit { selected: 1 };
+                self.screen = Screen::ConfirmExit { selected: 3 };
             }
             if remote_events
                 .iter()
@@ -3804,6 +3962,7 @@ impl eframe::App for App {
             Screen::Browse(_) => self.browse_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Picture(_) => self.picture_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Music(_) => self.music_screen(ui, &painter, screen_rect, s, &keys),
+            Screen::Radio(_) => self.radio_screen(ui, &painter, screen_rect, s, &keys),
             Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Search(_) => self.search_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, &keys, nav),
@@ -3834,9 +3993,17 @@ impl App {
         let home = matches!(self.screen, Screen::Home);
 
         let websites = &config.websites;
+        let tv = crate::broadcast::selected(ChannelKind::Tv, &config.tv);
+        let radio = crate::broadcast::selected(ChannelKind::Radio, &config.radio);
         let mut rows = vec![RowKind::Discs];
         if !folders.is_empty() {
             rows.push(RowKind::Folders);
+        }
+        if !tv.is_empty() {
+            rows.push(RowKind::Tv);
+        }
+        if !radio.is_empty() {
+            rows.push(RowKind::Radio);
         }
         if !websites.is_empty() {
             rows.push(RowKind::Websites);
@@ -3861,6 +4028,8 @@ impl App {
             RowKind::Games => games.len(),
             RowKind::Programs => programs.len(),
             RowKind::Emulators => emulators.len(),
+            RowKind::Tv => tv.len(),
+            RowKind::Radio => radio.len(),
         };
 
         // The buttons at the top right ("up" from the top row), left to right: home screens
@@ -3965,6 +4134,8 @@ impl App {
                 RowKind::Games => tr!("Games"),
                 RowKind::Programs => tr!("Programs"),
                 RowKind::Emulators => tr!("Emulators"),
+                RowKind::Tv => tr!("TV"),
+                RowKind::Radio => tr!("Radio"),
             };
             painter.text(
                 screen_rect.min + Vec2::new(margin, y),
@@ -4053,6 +4224,23 @@ impl App {
                         programs[i].icon,
                         focus,
                     ),
+                    RowKind::Tv | RowKind::Radio => {
+                        let (channel_kind, channel) = if kind == RowKind::Tv {
+                            (ChannelKind::Tv, tv[i])
+                        } else {
+                            (ChannelKind::Radio, radio[i])
+                        };
+                        let logo = self.channel_logo(&ctx, channel_kind, &channel.id);
+                        paint_channel_tile(
+                            painter,
+                            rect,
+                            s,
+                            channel_kind,
+                            channel,
+                            logo.as_ref(),
+                            focus,
+                        );
+                    }
                     RowKind::Emulators => {
                         use crate::config::{EmulatorSystem, ProgramIcon};
                         let icon = match emulators[i].system {
@@ -4152,7 +4340,7 @@ impl App {
                     ctx.request_repaint_after(Duration::from_millis(30));
                 }
                 crate::power::Hold::Ask => {
-                    self.screen = Screen::ConfirmExit { selected: 2 };
+                    self.screen = Screen::ConfirmExit { selected: 3 };
                     self.ctx.request_repaint();
                     return;
                 }
@@ -4232,6 +4420,8 @@ impl App {
                         self.open_website(site);
                     }
                 }
+                Some(RowKind::Tv) => self.open_tv(&tv, col),
+                Some(RowKind::Radio) => self.open_radio(radio.clone(), col),
                 Some(RowKind::Emulators) => {
                     if let Some(emulator) = emulators.get(col) {
                         self.open_emulator(emulator, false);
@@ -4307,6 +4497,7 @@ impl App {
             | Screen::Browse(_)
             | Screen::Picture(_)
             | Screen::Music(_)
+            | Screen::Radio(_)
             | Screen::Pong(_)
             | Screen::Bricks(_)
             | Screen::Blocks(_)
@@ -4443,9 +4634,13 @@ impl App {
                     selected = selected.saturating_sub(1);
                 }
                 if keys.next() {
-                    selected = (selected + 1).min(2);
+                    selected = (selected + 1).min(3);
                 }
                 let items = [
+                    MenuItem::new(
+                        tr!("Standby"),
+                        tr!("Saves power; a button or the power button wakes it up"),
+                    ),
                     MenuItem::new(
                         tr!("Exit"),
                         tr!("Ends the media center and goes back to the login screen"),
@@ -4468,9 +4663,11 @@ impl App {
                 .filter(|_| !self.just_opened());
                 match clicked.or(keys.enter.then_some(selected)) {
                     _ if keys.back => self.screen = Screen::Home,
-                    // With a PIN, only a parent may leave or shut down.
-                    Some(0) => self.power_action(false, has_pin),
-                    Some(1) => self.power_action(true, has_pin),
+                    // Standby without the PIN (nothing is unlocked by it); with a PIN, only a
+                    // parent may leave or shut down.
+                    Some(0) => self.standby(),
+                    Some(1) => self.power_action(false, has_pin),
+                    Some(2) => self.power_action(true, has_pin),
                     Some(_) => self.screen = Screen::Home,
                     None => self.screen = Screen::ConfirmExit { selected },
                 }
@@ -4548,7 +4745,11 @@ impl App {
                 // Media keys for the video (mpv; nothing happens for VLC or websites).
                 if stopping.is_none() && kind.is_media() {
                     for command in &keys.media {
-                        player::mpv_media_key(&store::mpv_socket_path(), *command);
+                        if *kind == PlayKind::Tv {
+                            player::mpv_tv_key(&store::mpv_socket_path(), *command);
+                        } else {
+                            player::mpv_media_key(&store::mpv_socket_path(), *command);
+                        }
                     }
                 }
                 let body = if stopping.is_some() {
@@ -5187,6 +5388,140 @@ impl App {
         );
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         self.screen = Screen::Music(view);
+    }
+
+    fn radio_screen(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        s: f32,
+        keys: &Keys,
+    ) {
+        let Screen::Radio(mut view) = std::mem::replace(&mut self.screen, Screen::Home) else {
+            return;
+        };
+        let (back_rect, back_response) = back_button(ui, screen_rect, s);
+        paint_back_button(painter, back_rect, back_response.hovered(), s);
+        if keys.back || keys.media(MediaCommand::Stop) || back_response.clicked() {
+            view.player.stop();
+            return; // home screen
+        }
+        let step = if keys.left || keys.media(MediaCommand::Previous) {
+            -1
+        } else if keys.right || keys.media(MediaCommand::Next) {
+            1
+        } else {
+            0
+        };
+        if step != 0 && view.stations.len() > 1 {
+            let count = view.stations.len() as isize;
+            view.index = (view.index as isize + step).rem_euclid(count) as usize;
+            view.player.stop();
+            let ctx = ui.ctx().clone();
+            match AudioPlayer::start_stream(&view.station().url, move || ctx.request_repaint()) {
+                Ok(player) => view.player = player,
+                Err(e) => {
+                    self.screen = message(e);
+                    return;
+                }
+            }
+        }
+
+        let station = view.station();
+        let center = screen_rect.center();
+        let edge = 320.0 * s;
+        let logo_rect =
+            Rect::from_center_size(center - Vec2::new(0.0, 200.0 * s), Vec2::splat(edge));
+        let logo = self.channel_logo(ui.ctx(), ChannelKind::Radio, &station.id);
+        paint_logo_plate(
+            painter,
+            logo_rect,
+            station,
+            logo.as_ref(),
+            0.0,
+            CornerRadius::same((24.0 * s) as u8),
+            1.0,
+        );
+        let logo_response = ui.interact(
+            logo_rect,
+            ui.make_persistent_id("radio-logo"),
+            Sense::click(),
+        );
+
+        let state = view.player.state();
+        let failed = view.player.finished();
+        let paused = state.paused;
+        if !failed
+            && (keys.enter
+                || logo_response.clicked()
+                || keys.media(MediaCommand::PlayPause)
+                || (keys.media(MediaCommand::Play) && paused)
+                || (keys.media(MediaCommand::Pause) && !paused))
+        {
+            view.player.toggle_pause();
+        }
+        painter.text(
+            center + Vec2::new(0.0, 20.0 * s),
+            Align2::CENTER_CENTER,
+            fit_text(
+                painter,
+                &station.name,
+                &FontId::proportional(48.0 * s),
+                screen_rect.width() - 160.0 * s,
+            ),
+            FontId::proportional(48.0 * s),
+            theme::text(),
+        );
+        let line = if failed {
+            tr!("This station can't be played right now.").to_string()
+        } else if paused {
+            tr!("Paused").to_string()
+        } else {
+            state
+                .now_playing
+                .clone()
+                .unwrap_or_else(|| tr!("Live").to_string())
+        };
+        painter.text(
+            center + Vec2::new(0.0, 85.0 * s),
+            Align2::CENTER_CENTER,
+            fit_text(
+                painter,
+                &line,
+                &FontId::proportional(28.0 * s),
+                screen_rect.width() - 160.0 * s,
+            ),
+            FontId::proportional(28.0 * s),
+            theme::text_dim(),
+        );
+        if view.stations.len() > 1 {
+            painter.text(
+                center + Vec2::new(0.0, 150.0 * s),
+                Align2::CENTER_CENTER,
+                tr!(
+                    "Station {n} of {total}",
+                    n = view.index + 1,
+                    total = view.stations.len()
+                ),
+                FontId::proportional(22.0 * s),
+                theme::text_dim(),
+            );
+        }
+        let hint = if view.stations.len() > 1 {
+            tr!("Enter: pause   ← →: other station   Esc: stop")
+        } else {
+            tr!("Enter: pause   Esc: stop")
+        };
+        painter.text(
+            Pos2::new(center.x, screen_rect.max.y - 60.0 * s),
+            Align2::CENTER_CENTER,
+            hint,
+            FontId::proportional(22.0 * s),
+            theme::text_dim(),
+        );
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+        self.screen = Screen::Radio(view);
     }
 
     fn video_choose_screen(
@@ -5849,6 +6184,104 @@ fn paint_website_tile(painter: &egui::Painter, rect: Rect, s: f32, tile: &Websit
         None => paint_globe_icon(painter, center, rect.width() * 0.27, alpha),
     }
     paint_tile_texts(painter, rect, s, title, subtitle, alpha);
+}
+
+/// A TV channel or radio station: its logo on its plate (TV: wide, radio: square).
+fn paint_channel_tile(
+    painter: &egui::Painter,
+    rect: Rect,
+    s: f32,
+    kind: ChannelKind,
+    channel: &Channel,
+    logo: Option<&egui::TextureHandle>,
+    focus: f32,
+) {
+    let rect = rect.expand(focus * 12.0 * s);
+    let radius = CornerRadius::same((18.0 * s) as u8);
+    theme::fill_box(painter, rect, radius, theme::tile());
+    if focus > 0.0 {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
+            StrokeKind::Outside,
+        );
+    }
+    let center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.38);
+    let (plate, padding) = match kind {
+        ChannelKind::Tv => (
+            Rect::from_center_size(center, Vec2::new(rect.width() - 44.0 * s, 190.0 * s)),
+            26.0 * s,
+        ),
+        ChannelKind::Radio => (Rect::from_center_size(center, Vec2::splat(210.0 * s)), 0.0),
+    };
+    paint_logo_plate(
+        painter,
+        plate,
+        channel,
+        logo,
+        padding,
+        CornerRadius::same((14.0 * s) as u8),
+        1.0,
+    );
+    paint_tile_texts(painter, rect, s, &channel.name, "", 1.0);
+}
+
+/// The channel's plate color, the logo fitted inside (`padding` around it); without a
+/// logo, the name.
+fn paint_logo_plate(
+    painter: &egui::Painter,
+    plate: Rect,
+    channel: &Channel,
+    logo: Option<&egui::TextureHandle>,
+    padding: f32,
+    radius: CornerRadius,
+    alpha: f32,
+) {
+    let [r, g, b] = crate::broadcast::plate_rgb(&channel.plate);
+    let color = Color32::from_rgb(r, g, b);
+    painter.rect_filled(plate, radius, color.gamma_multiply(alpha));
+    let inner = plate.shrink(padding);
+    match logo {
+        Some(texture) => {
+            let size = texture.size_vec2();
+            let scale = (inner.width() / size.x).min(inner.height() / size.y);
+            let shown = Rect::from_center_size(inner.center(), size * scale);
+            // Without padding the picture fills the plate: same rounded corners.
+            let corners = if padding > 0.0 {
+                CornerRadius::ZERO
+            } else {
+                radius
+            };
+            painter.add(
+                egui::epaint::RectShape::filled(
+                    shown,
+                    corners,
+                    Color32::WHITE.gamma_multiply(alpha),
+                )
+                .with_texture(
+                    texture.id(),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                ),
+            );
+        }
+        None => {
+            let light = u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 150_000;
+            let text = if light {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            let font = FontId::proportional(inner.height().min(inner.width()) * 0.22);
+            painter.text(
+                inner.center(),
+                Align2::CENTER_CENTER,
+                fit_text(painter, &channel.name, &font, inner.width() * 0.9),
+                font,
+                text.gamma_multiply(alpha),
+            );
+        }
+    }
 }
 
 fn paint_program_tile(

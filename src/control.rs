@@ -355,7 +355,8 @@ mod tests {
             json!({"ok": true})
         );
         let tracker = control.tracker.lock().unwrap();
-        assert!(!tracker.locked_by_parent("home"));
+        // Locked again once the 30 minutes are over.
+        assert!(tracker.locked_by_parent("home"));
         assert!(tracker.unlocked_until("home").is_some());
         drop(tracker);
         assert_eq!(

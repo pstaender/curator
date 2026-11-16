@@ -124,6 +124,10 @@
     }
   },
   "$defs": {
+    "channelId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    },
     "languages": {
       "type": "array",
       "default": [],
@@ -678,6 +682,22 @@
               }
             }
           }
+        },
+        "tv": {
+          "type": "array",
+          "maxItems": 200,
+          "uniqueItems": true,
+          "default": [],
+          "description": "TV channels of the built-in list (assets/broadcast/channels.json), by id, in the order shown. Ids the list doesn't know are skipped.",
+          "items": { "$ref": "#/$defs/channelId" }
+        },
+        "radio": {
+          "type": "array",
+          "maxItems": 200,
+          "uniqueItems": true,
+          "default": [],
+          "description": "Radio stations of the built-in list, by id, in the order shown. Ids the list doesn't know are skipped.",
+          "items": { "$ref": "#/$defs/channelId" }
         },
         "limits": {
           "type": "array",

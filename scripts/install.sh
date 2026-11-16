@@ -198,6 +198,9 @@ mkdir -p "$STAGING/bin" "$STAGING/admin"
 cp "$REPO/target/release/curator" "$REPO/target/release/curator-web" "$STAGING/bin/"
 cp "$(command -v bun)" "$STAGING/bin/bun" # own copy: the service doesn't depend on ~/.bun
 cp -r "$REPO/admin/src" "$REPO/admin/package.json" "$REPO/admin/bun.lock" "$REPO/admin/tsconfig.json" "$STAGING/admin/"
+# The TV / radio list and logos (admin/src/channels.ts and broadcast.ts read ../../assets).
+mkdir -p "$STAGING/assets"
+cp -r "$REPO/assets/broadcast" "$STAGING/assets/"
 (cd "$STAGING/admin" && "$STAGING/bin/bun" install --production --frozen-lockfile)
 
 # Session: cage shows one fullscreen app at a time (the newest on top: players and the

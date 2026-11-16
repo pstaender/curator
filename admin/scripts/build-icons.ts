@@ -4,7 +4,7 @@ import { icons } from "@iconify-json/tabler";
 import { getIconData, iconToSVG } from "@iconify/utils";
 
 const NAMES = [
-  "device-tv", "shield-lock", "key", "logout", "home", "disc", "folder", "world",
+  "device-tv", "radio", "device-tv-old", "shield-lock", "key", "logout", "home", "disc", "folder", "world",
   "lock", "lock-open", "clock", "hourglass", "calendar", "plus", "trash", "player-play",
   "alert-triangle", "circle-check", "chart-bar", "password", "menu-2", "device-remote", "moon-stars", "power", "download", "device-gamepad-2", "star", "star-filled", "pencil", "report-analytics", "refresh",
 ];

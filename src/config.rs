@@ -33,6 +33,7 @@ const MAX_PROGRAM_ARGS: usize = 64;
 const MAX_COMMAND_CHARS: usize = 1024;
 const MAX_ARG_CHARS: usize = 4096;
 const MAX_URL_BYTES: usize = 2048;
+const MAX_CHANNELS: usize = 200;
 
 /// The whole config (version 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,6 +78,12 @@ pub struct HomeScreen {
     pub emulators: Vec<EmulatorSettings>,
     #[serde(default)]
     pub games: GameSettings,
+    /// TV channels of the built-in list (`broadcast.rs`), by id, in this order.
+    #[serde(default)]
+    pub tv: Vec<String>,
+    /// Radio stations of the built-in list, by id, in this order.
+    #[serde(default)]
+    pub radio: Vec<String>,
     #[serde(default)]
     pub limits: Vec<LimitRule>,
 }
@@ -94,6 +101,8 @@ impl HomeScreen {
             programs: Vec::new(),
             emulators: Vec::new(),
             games: GameSettings::default(),
+            tv: Vec::new(),
+            radio: Vec::new(),
             limits: Vec::new(),
         }
     }
@@ -147,6 +156,8 @@ pub struct View {
     pub programs: Vec<ProgramSettings>,
     pub emulators: Vec<EmulatorSettings>,
     pub games: GameSettings,
+    pub tv: Vec<String>,
+    pub radio: Vec<String>,
     pub limits: Vec<LimitRule>,
     pub parental: ParentalSettings,
     pub screensaver: ScreensaverSettings,
@@ -187,6 +198,8 @@ impl Config {
             programs: s.programs.clone(),
             emulators: s.emulators.clone(),
             games: s.games.clone(),
+            tv: s.tv.clone(),
+            radio: s.radio.clone(),
             limits: s.limits.clone(),
             parental: self.parental.clone(),
             screensaver: self.screensaver.clone(),
@@ -1165,10 +1178,31 @@ fn validate_screen(screen: &HomeScreen) -> Result<(), String> {
             return Err(format!("websites[{i}]: id \"{}\" is used twice", site.id));
         }
     }
+    for (field, ids) in [("tv", &screen.tv), ("radio", &screen.radio)] {
+        validate_channel_ids(ids).map_err(|e| format!("{field}{e}"))?;
+    }
     for (i, folder) in screen.folders.iter().enumerate() {
         validate_folder(folder).map_err(|e| format!("folders[{i}]: {e}"))?;
         if screen.folders[..i].iter().any(|f| f.id == folder.id) {
             return Err(format!("folders[{i}]: id \"{}\" is used twice", folder.id));
+        }
+    }
+    Ok(())
+}
+
+/// TV channels / radio stations: ids like other ids, each once. Ids the built-in list
+/// doesn't know (any more) are accepted and skipped by the media center, so an update
+/// that drops a channel doesn't make the config invalid.
+fn validate_channel_ids(ids: &[String]) -> Result<(), String> {
+    if ids.len() > MAX_CHANNELS {
+        return Err(format!(": at most {MAX_CHANNELS}"));
+    }
+    for (i, id) in ids.iter().enumerate() {
+        if !is_valid_id(id) {
+            return Err(format!("[{i}]: \"{id}\" is not a valid id"));
+        }
+        if ids[..i].contains(id) {
+            return Err(format!("[{i}]: \"{id}\" is listed twice"));
         }
     }
     Ok(())
@@ -1498,6 +1532,20 @@ mod tests {
     }
 
     #[test]
+    fn tv_and_radio() {
+        let config = parse(include_str!("../docs/config.example.json")).unwrap();
+        assert_eq!(config.home_screens[0].tv, ["kika", "das-erste", "zdf"]);
+        assert_eq!(config.home_screens[0].radio, ["maus", "wdr-5"]);
+        // Ids the built-in list doesn't know (any more) are fine; missing = none.
+        let c = parse(
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":["gone"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(c.home_screens[0].tv, ["gone"]);
+        assert!(c.home_screens[0].radio.is_empty());
+    }
+
+    #[test]
     fn example_folders() {
         let config = parse(include_str!("../docs/config.example.json")).unwrap();
         assert_eq!(config.home_screens[0].folders.len(), 3);
@@ -1746,6 +1794,15 @@ mod tests {
             r#"{"version":1,"parental":{"limits":[{"type":"window","until":"24:00","scope":{"kind":"every_day"}}]}}"#,
             r#"{"version":1,"parental":{"limits":[{"type":"nap","scope":{"kind":"every_day"}}]}}"#,
             r#"{"version":1,"parental":{"limits":[{"type":"budget","minutes":60,"scope":{"kind":"every_day","x":1}}]}}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":"zdf"}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":{}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":[1]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":["ZDF"]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":["../zdf"]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":["zdf","zdf"]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"radio":["-a"]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"radio":["wdr-2","wdr-2"]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"radio":null}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true}],"power":{"enabled":"no"}}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true}],"power":{"x":1}}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true}],"power":[]}"#,

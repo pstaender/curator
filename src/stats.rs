@@ -24,6 +24,8 @@ pub enum Category {
     Game,
     Program,
     Emulator,
+    Tv,
+    Radio,
 }
 
 /// What is being used: e.g. Music / "Stories" (folder) / "Janosch/01 Tiger.mp3".

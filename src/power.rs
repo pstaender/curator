@@ -71,12 +71,23 @@ pub fn remote_key_acts(enabled: bool, locked: bool, calibrating: bool) -> bool {
 /// Shut the computer down through logind (allowed for the user at the screen without a
 /// password, unless other users are logged in; then polkit refuses without asking).
 pub fn power_off() -> Result<(), String> {
+    logind("PowerOff")
+}
+
+/// Standby (suspend to RAM) through logind, allowed like `power_off`. Any key of a
+/// keyboard / remote or the computer's power button wakes it up (depends on the hardware).
+pub fn suspend() -> Result<(), String> {
+    logind("Suspend")
+}
+
+/// `PowerOff` / `Suspend` without asking interactively (`false`).
+fn logind(method: &str) -> Result<(), String> {
     let bus = zbus::blocking::Connection::system().map_err(|e| e.to_string())?;
     bus.call_method(
         Some("org.freedesktop.login1"),
         "/org/freedesktop/login1",
         Some("org.freedesktop.login1.Manager"),
-        "PowerOff",
+        method,
         &(false,),
     )
     .map(|_| ())

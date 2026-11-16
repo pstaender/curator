@@ -155,15 +155,16 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
     use up time). The UI evaluates the limits every second.
   - Time up / outside the window / locked by a parent: players, music and websites are stopped
     and the lock screen appears (`src/lock.rs`): number pad (remote arrows + OK, digit keys,
-    mouse); after the right PIN: 30 more minutes, 1 more hour or rest of today. Without a PIN:
+    mouse); after the right PIN: 15 / 30 / 45 more minutes, 1 / 2 more hours or rest of today. Without a PIN:
     "A parent can unlock it in the admin panel". In the last 5 minutes a countdown ("Time left 4:32",
     red in the last minute) shows in the top-right corner.
   - Lock button (padlock, top right of the home screen, always shown; without a PIN only the
     admin panel unlocks again): locks at
-    once; reachable with "up" from the top row.
+    once; reachable with "up" from the top row. A timed unlock (15 min … 2 h) over a parent's
+    lock ends locked again (`limits::evaluate`: an unlock beats the parent's lock while it
+    lasts); "rest of today" lifts it.
   - Admin panel → Parental control → Status: locked/unlocked, used today, time left, unlock
-    (30 min / 1 h / rest of today), "End unlock" (back to the time limits; locks only if the
-    time is used up) and "Lock now" (control socket `unlock` / `end_unlock` / `lock`).
+    (15 / 30 / 45 min, 1 / 2 h, rest of today), "End unlock" (back to the time limits, or to the parent's lock it was given over) and "Lock now" (control socket `unlock` / `end_unlock` / `lock`).
 - **Media keys (implemented):** next / previous / play-pause / stop of remotes and keyboards.
   Desktops grab these keys and send them to MPRIS players, so the media center is one
   (`src/mpris.rs`, `org.mpris.MediaPlayer2.curator` via `zbus` 5 blocking API;
@@ -511,6 +512,38 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   navigations); a public domain that resolves to a local IP (DNS rebinding) isn't detected.
   The admin interface is still protected by its Host check and login.
 
+### TV and radio (implemented, v1: German public broadcasters only)
+
+- **List (`assets/broadcast/channels.json`, in the repo, built into the media center via
+  `include_str!`, read by the admin from `../../assets`; `install.sh` copies
+  `assets/broadcast` to `/opt/curator/assets`):** TV from the celluloidTV list
+  (Axel-Erfurt's gist; dead ones dropped: WDR "weltweit", Lokalzeit Köln), radio from
+  hirschharald/radiosender_streams_german without `privatsender.m3u` and without `rsa.m3u`
+  (Radio Brocken, 89.0 RTL, SAW, Rockland are private too), plus MausRadio (WDR). Broken
+  addresses there were replaced (Bayern 2 `br2/live`, SWR2 → SWR Kultur `liveradio.swr.de`,
+  MDR Sachsen/JUMP were swapped: 284280 = Sachsen, 284320 = JUMP). Fields: id, name, group
+  (admin list), url (https only), plate (`#RRGGBB` behind the logo: TV dark `#1D2433`, light
+  for hr/MDR/phoenix; radio the station's color), logo_source.
+- **Logos (`assets/broadcast/logos/{tv,radio}/<id>.png`, ≤ 320 px, in the repo):** TV from
+  tv-logo/tv-logos (GitHub), radio from the ARD Audiothek image service (DLF too), Maus from
+  wdrmaus.de. Embedded with `include_bytes!` (`broadcast::logos!`; a test checks list ↔ files).
+- **Config:** `tv` / `radio` per home screen: ids, in the order shown; unknown ids are
+  accepted and skipped (an update dropping a channel doesn't invalidate the config). Admin:
+  Home screen & media → TV / Radio (grouped checkboxes with logos, `GET
+  /api/broadcast/:kind/:id`; saved in the list's order).
+- **TV (`PlayKind::Tv`):** mpv fullscreen like a movie (languages from the disc settings,
+  `--ytdl=no`, `--idle=yes --force-window=yes`) with a generated script
+  (`broadcast::tv_script` → `$XDG_CACHE_HOME/curator/player/curator-tv.lua`): up / down,
+  next / previous, PgUp / PgDn, channel up / down switch through the chosen channels
+  (around); media keys over IPC (`player::mpv_tv_key`, `script-message curator-tv-step`).
+  A failing or ended stream keeps the window with "Can't be played right now" (checked:
+  switching and a broken address). Statistics: `media-title` over IPC
+  (`broadcast::watch_title`), category `tv`.
+- **Radio (`Screen::Radio`):** windowless mpv (`player::radio_command`,
+  `AudioPlayer::start_stream`), logo, name, now playing (`icy-title`) or "Live", left / right
+  = other station, Enter = pause; usage like music (also under the screensaver); category
+  `radio`.
+
 ### Allowed software and scripts (set up by the admin)
 
 - **Emulators (`emulators` of each home screen, admin: Home screen & media → Emulators, row
@@ -643,6 +676,7 @@ src/
   tracks.rs       a video's audio/subtitle tracks (read with mpv), their labels
   recent.rs       recently played files per folder (recent.json)
   i18n.rs         interface languages (tr!, German table), also used by web/
+  broadcast.rs    TV channels / radio stations: built-in list and logos, mpv TV script
   library.rs      read-only folder browsing (media filters, confinement to the folder)
   search.rs       search: name index per folder (background), matching
   sites.rs        website rules (allowed pages, always-blocked addresses); also used by web/
@@ -667,6 +701,9 @@ src/
   player.rs       builds the player commands (mpv / VLC with libmmbd)
   resume.rs       resume positions via mpv IPC
   store.rs        JSON files in XDG dirs (disc cache, resume), atomic writes
+assets/
+  music/          the games' tunes (MIDI)
+  broadcast/      TV / radio list (channels.json) and logos
 scripts/
   setup.sh        installs players, builds MakeMKV from source (--no-makemkv: packages only)
   install.sh      kiosk install for the current account (cage session, admin service)
@@ -683,6 +720,7 @@ admin/            Bun + React admin web interface
   src/auth.ts     admin password (argon2id), sessions, login rate limit
   src/config.ts   config types + validation (mirror of src/config.rs)
   src/emulator-library.ts  uploaded disk images and ROMs
+  src/channels.ts the TV / radio list (assets/broadcast/channels.json); broadcast.ts: logos
   src/settings.ts port / listen address / allowed Host names (args, env, admin-server.json)
   src/control.ts  control socket client
   src/wallpapers.ts  uploaded wallpapers: type check, storing, serving, cleanup
@@ -767,7 +805,8 @@ Before you consider a change done, run the formatter, linter and tests for every
 - Non-destructive: never write outside curator's own folders (see "Non-destructive:
   read-only media access"). Review every new file operation against this.
 - No telemetry and no unneeded network calls. Usage data and config stay on the machine.
-  (The only fetches besides the websites themselves, all by the admin interface: the website
+  (The only fetches besides the websites themselves and the TV / radio streams the
+  media center plays, all by the admin interface: the website
   logos from the configured websites when saving, and for the aerial screensaver the video
   list from GitHub (AerialWindows/Aerial) and the chosen videos from Apple's server.)
 - Follow the XDG Base Directory spec for config, data and cache locations.
@@ -833,8 +872,8 @@ Before you consider a change done, run the formatter, linter and tests for every
   password.
 - **Leaving the media center (implemented):** power button left of the padlock (top right;
   "up" from the top row, left/right between the two) or Ctrl+Q. `src/power.rs`
-  (`PowerHold`, tested): released before 3 s → "Exit the media center?" (Exit / Shut down the
-  computer / Cancel, Cancel preselected); released after 3 s → log out; held 8 s → shut
+  (`PowerHold`, tested): released before 3 s → "Exit the media center?" (Standby / Exit / Shut
+  down the computer / Cancel, Cancel preselected; Standby = logind `Suspend`, no PIN needed); released after 3 s → log out; held 8 s → shut
   down. While held (OK keys, the remote's device-only OK, or the mouse on it): a ring fills
   around the button, from 3 s a hint ("Release now: log out" / "Keep holding: … shut down")
   with a progress bar. With a PIN set, log out and shut down ask for it first

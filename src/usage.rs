@@ -237,7 +237,9 @@ impl Tracker {
         self.screen(screen).is_some_and(|s| s.locked_by_parent)
     }
 
-    /// Unlock for `minutes`, or for the rest of today (`None`). Also lifts a parent's lock.
+    /// Unlock for `minutes`, or for the rest of today (`None`). A parent's lock stays under
+    /// a timed unlock (it applies again when the minutes are over, even if the time limits
+    /// would still allow more); the rest of today lifts it.
     pub fn unlock(&mut self, screen: &str, now: DateTime<Local>, minutes: Option<u32>) {
         let until = match minutes {
             Some(m) => now.timestamp() + i64::from(m) * 60,
@@ -245,7 +247,9 @@ impl Tracker {
         };
         let s = self.screen_mut(screen);
         s.unlocked_until = Some(until);
-        s.locked_by_parent = false;
+        if minutes.is_none() {
+            s.locked_by_parent = false;
+        }
         // A parent's own unlock replaces a "watch to the end".
         s.lock_when_done = false;
         self.save_now();
@@ -272,7 +276,8 @@ impl Tracker {
         }
     }
 
-    /// End an unlock early: the normal limits apply again (doesn't lock by itself).
+    /// End an unlock early: the normal limits apply again, or the parent's lock it was
+    /// given over.
     pub fn end_unlock(&mut self, screen: &str) {
         self.screen_mut(screen).unlocked_until = None;
         self.save_now();
@@ -383,7 +388,7 @@ mod tests {
         assert_eq!(t.unlocked_until("kids"), None);
         assert!(!t.lock_when_done("kids"));
         // Without a "watch to the end", a video's end locks nothing.
-        t.unlock("kids", now, Some(30));
+        t.unlock("kids", now, None);
         t.video_done("kids");
         assert!(!t.locked_by_parent("kids"));
     }
@@ -394,6 +399,38 @@ mod tests {
         t.watch_to_end("kids", Local::now(), 600);
         t.unlock("kids", Local::now(), Some(60));
         t.video_done("kids");
+        assert!(!t.locked_by_parent("kids"));
+        assert!(!t.lock_when_done("kids"));
+    }
+
+    #[test]
+    fn a_timed_unlock_keeps_the_parents_lock_for_later() {
+        let mut t = Tracker::with(Stored::default(), None);
+        let now = Local::now();
+        t.lock("kids");
+        t.unlock("kids", now, Some(15));
+        // Still locked underneath: evaluate lets the unlock win until it ends.
+        assert!(t.locked_by_parent("kids"));
+        assert_eq!(t.unlocked_until("kids"), Some(now.timestamp() + 15 * 60));
+        let s = t.situation("kids");
+        assert!(matches!(
+            crate::limits::evaluate(&[], &s, now.naive_local()),
+            crate::limits::Status::Allowed {
+                remaining_secs: Some(899..=900)
+            }
+        ));
+        assert_eq!(
+            crate::limits::evaluate(&[], &s, (now + chrono::Duration::minutes(16)).naive_local()),
+            crate::limits::Status::Locked(crate::limits::LockReason::Parent)
+        );
+        // Ending it early: locked again at once.
+        t.end_unlock("kids");
+        assert_eq!(
+            crate::limits::evaluate(&[], &t.situation("kids"), now.naive_local()),
+            crate::limits::Status::Locked(crate::limits::LockReason::Parent)
+        );
+        // The rest of today lifts it.
+        t.unlock("kids", now, None);
         assert!(!t.locked_by_parent("kids"));
     }
 
@@ -447,7 +484,7 @@ mod tests {
         );
         t.unlock("kids", now, Some(30));
         let s = t.situation("kids");
-        assert!(!s.locked_by_parent);
+        assert!(s.locked_by_parent, "again once the 30 minutes are over");
         let minutes = (s.unlocked_until.unwrap() - now.naive_local()).num_minutes();
         assert!((29..=30).contains(&minutes), "{minutes}");
         assert_eq!(t.situation("teen").unlocked_until, None);

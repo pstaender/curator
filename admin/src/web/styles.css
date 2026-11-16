@@ -1003,3 +1003,72 @@ table.buttons th {
   color: var(--muted);
   white-space: nowrap;
 }
+
+/* TV / Radio tabs: the built-in channels with their logos. */
+.channel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 12px 0 4px;
+}
+.channel-actions span {
+  margin-right: auto;
+  color: var(--muted);
+}
+.channel-group h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+}
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.channel-grid.radio {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+.channel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  min-width: 0;
+}
+.channel.chosen {
+  border-color: var(--accent);
+}
+.channel input {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  margin: 0;
+}
+.channel-plate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  padding: 10px 14px;
+}
+.channel-grid.radio .channel-plate {
+  aspect-ratio: 1;
+  padding: 0;
+}
+.channel-plate img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.channel-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

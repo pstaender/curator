@@ -86,6 +86,8 @@
           "music": true
         }
       },
+      "tv": ["kika", "das-erste", "zdf"],
+      "radio": ["maus", "wdr-5"],
       "limits": [
         {
           "type": "budget",

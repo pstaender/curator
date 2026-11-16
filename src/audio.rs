@@ -22,6 +22,8 @@ pub struct AudioState {
     pub paused: bool,
     /// Index in the list mpv got (0 = the track the user chose).
     pub playlist_pos: Option<usize>,
+    /// What a radio station is playing now (its stream's `icy-title`).
+    pub now_playing: Option<String>,
 }
 
 pub struct AudioPlayer {
@@ -38,10 +40,26 @@ impl AudioPlayer {
         notify: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let socket = store::audio_socket_path();
-        store::remove(&socket); // stale socket from an earlier run
         let cache = store::prepare_player_cache();
-        let mut cmd = player::audio_command(files, start, &socket, cache.as_deref())
+        let cmd = player::audio_command(files, start, &socket, cache.as_deref())
             .ok_or("no track to play")?;
+        Self::spawn(cmd, socket, notify)
+    }
+
+    /// Play a radio station's stream.
+    pub fn start_stream(url: &str, notify: impl Fn() + Send + 'static) -> Result<Self, String> {
+        let socket = store::audio_socket_path();
+        let cache = store::prepare_player_cache();
+        let cmd = player::radio_command(url, &socket, cache.as_deref());
+        Self::spawn(cmd, socket, notify)
+    }
+
+    fn spawn(
+        mut cmd: std::process::Command,
+        socket: PathBuf,
+        notify: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
+        store::remove(&socket); // stale socket from an earlier run
         log::info!("starting music: {cmd:?}");
         let child = cmd.spawn().map_err(|e| {
             crate::tr!("Could not start the music player (mpv): {error}", error = e)
@@ -143,6 +161,7 @@ fn run_ipc(
         (2, "duration"),
         (3, "pause"),
         (4, "playlist-pos"),
+        (5, "metadata/by-key/icy-title"),
     ] {
         writeln!(
             w,
@@ -181,6 +200,13 @@ fn apply_event(state: &mut AudioState, line: &str) -> bool {
                 .and_then(Value::as_i64)
                 .and_then(|p| usize::try_from(p).ok())
         }
+        Some("metadata/by-key/icy-title") => {
+            state.now_playing = data
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        }
         _ => {}
     }
     *state != before
@@ -211,7 +237,8 @@ mod tests {
                 position: Some(12.5),
                 duration: None,
                 paused: true,
-                playlist_pos: Some(2)
+                playlist_pos: Some(2),
+                now_playing: None,
             }
         );
         // Same value again, other events, garbage: no change.
@@ -227,5 +254,15 @@ mod tests {
             r#"{"event":"property-change","id":4,"name":"playlist-pos","data":-1}"#,
         );
         assert_eq!(s.playlist_pos, None);
+        assert!(apply_event(
+            &mut s,
+            r#"{"event":"property-change","id":5,"name":"metadata/by-key/icy-title","data":" Band - Song "}"#,
+        ));
+        assert_eq!(s.now_playing.as_deref(), Some("Band - Song"));
+        apply_event(
+            &mut s,
+            r#"{"event":"property-change","id":5,"name":"metadata/by-key/icy-title"}"#,
+        );
+        assert_eq!(s.now_playing, None);
     }
 }

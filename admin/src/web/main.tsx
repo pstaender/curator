@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CHANNELS, type ChannelKind } from "../channels";
 import { createRoot } from "react-dom/client";
 import {
   MAX_AERIAL_VIDEOS,
@@ -272,6 +273,8 @@ const PAGES: { id: string; label: string; icon: string; tabs: TabDef[] }[] = [
       { id: "home", label: "Home screen", icon: "home", saves: true },
       { id: "discs", label: "Discs", icon: "disc", saves: true },
       { id: "folders", label: "Folders", icon: "folder", saves: true },
+      { id: "tv", label: "TV", icon: "device-tv-old", saves: true },
+      { id: "radio", label: "Radio", icon: "radio", saves: true },
       { id: "websites", label: "Websites", icon: "world", saves: true },
       { id: "screensaver", label: "Screensaver", icon: "moon-stars", saves: true },
       { id: "games", label: "Games", icon: "device-gamepad-2", saves: true },
@@ -425,6 +428,12 @@ function SettingsPage({ onLogout }: { onLogout: () => void }) {
       break;
     case "media/games":
       content = <GamesTab config={screen} setConfig={setScreen} />;
+      break;
+    case "media/tv":
+      content = <ChannelsTab kind="tv" config={screen} setConfig={setScreen} />;
+      break;
+    case "media/radio":
+      content = <ChannelsTab kind="radio" config={screen} setConfig={setScreen} />;
       break;
     case "media/screensaver":
       content = <ScreensaverTab config={config} setConfig={setConfig} />;
@@ -739,14 +748,17 @@ export function searchStatusText(s: SearchStatus, now = new Date()): string {
 function SearchCard(props: ScreenProps & { savedOn: boolean; status: SearchStatus | null; reload: () => void; setNotice: (n: Notice) => void }) {
   const { config, setConfig, status } = props;
   const [busy, setBusy] = useState(false);
+  // The answer to the button, shown below it.
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const reindex = async () => {
     setBusy(true);
+    setResult(null);
     try {
       await api("POST", "/api/search/reindex");
-      props.setNotice({ kind: "ok", text: "The TV rebuilds the search index now." });
+      setResult({ ok: true, text: "The TV rebuilds the search index now." });
       setTimeout(props.reload, 1000);
     } catch (e) {
-      props.setNotice({ kind: "error", text: (e as Error).message });
+      setResult({ ok: false, text: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -771,8 +783,21 @@ function SearchCard(props: ScreenProps & { savedOn: boolean; status: SearchStatu
       <button onClick={reindex} disabled={busy || !props.savedOn} style={{ marginTop: 6 }}>
         <Icon name="refresh" size={18} /> {busy ? "Starting…" : "Rebuild the search index"}
       </button>
-      {!props.savedOn && config.home.search && <small className="hint">Available after "Save and apply".</small>}
-      {props.savedOn && status?.enabled && <small className="hint">{searchStatusText(status)}</small>}
+      {result && (
+        <small className="hint" style={{ display: "block", marginTop: 8, color: result.ok ? undefined : "var(--err-text)" }}>
+          {result.text}
+        </small>
+      )}
+      {!props.savedOn && config.home.search && (
+        <small className="hint" style={{ display: "block", marginTop: 8 }}>
+          Available after "Save and apply".
+        </small>
+      )}
+      {props.savedOn && status?.enabled && (
+        <small className="hint" style={{ display: "block", marginTop: 8 }}>
+          {searchStatusText(status)}
+        </small>
+      )}
     </section>
   );
 }
@@ -868,6 +893,62 @@ function WallpaperField({ config, setConfig }: ScreenProps) {
         </label>
       )}
     </>
+  );
+}
+
+/** The TV / Radio tab: which of the built-in channels this home screen shows. */
+function ChannelsTab({ kind, config, setConfig }: ScreenProps & { kind: ChannelKind }) {
+  const all = CHANNELS[kind];
+  const chosen = new Set(config[kind]);
+  // Saved in the list's order; ids the list no longer knows are dropped on a change.
+  const save = (ids: Set<string>) => setConfig({ ...config, [kind]: all.filter((c) => ids.has(c.id)).map((c) => c.id) });
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(chosen);
+    if (on) next.add(id);
+    else next.delete(id);
+    save(next);
+  };
+  const groups = [...new Set(all.map((c) => c.group))];
+  const count = all.filter((c) => chosen.has(c.id)).length;
+  const tv = kind === "tv";
+  return (
+    <section className="card">
+      <p className="hint">
+        {tv
+          ? "German public TV channels, played live from the internet. The chosen ones appear in the \"TV\" row of the home screen; up / down (or next / previous) switch to the other chosen channels while watching."
+          : "German public radio stations, played live from the internet. The chosen ones appear in the \"Radio\" row of the home screen; left / right switch to the other chosen stations."}{" "}
+        Some streams only play from within Germany. TV and radio count as usage time and stop when the time is up.
+      </p>
+      <div className="channel-actions">
+        <span>
+          {count} of {all.length} chosen
+        </span>
+        <button type="button" onClick={() => save(new Set(all.map((c) => c.id)))}>
+          Choose all
+        </button>
+        <button type="button" onClick={() => save(new Set())}>
+          None
+        </button>
+      </div>
+      {groups.map((group) => (
+        <div key={group} className="channel-group">
+          <h3>{group}</h3>
+          <div className={`channel-grid ${kind}`}>
+            {all
+              .filter((c) => c.group === group)
+              .map((c) => (
+                <label key={c.id} className={`channel${chosen.has(c.id) ? " chosen" : ""}`}>
+                  <input type="checkbox" checked={chosen.has(c.id)} onChange={(e) => toggle(c.id, e.target.checked)} />
+                  <span className="channel-plate" style={{ background: c.plate }}>
+                    <img src={`/api/broadcast/${kind}/${c.id}`} alt="" loading="lazy" />
+                  </span>
+                  <span className="channel-name">{c.name}</span>
+                </label>
+              ))}
+          </div>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -1440,6 +1521,15 @@ function RemoteTab(props: { status: Status | null; reload: () => void; setNotice
   );
 }
 
+/** Unlock choices of the Status tab: minutes, label (as on the TV's lock screen). */
+const UNLOCK_CHOICES: [number, string][] = [
+  [15, "15 minutes"],
+  [30, "30 minutes"],
+  [45, "45 minutes"],
+  [60, "1 hour"],
+  [120, "2 hours"],
+];
+
 function StatusTab(props: {
   status: Status | null;
   reload: () => void;
@@ -1522,8 +1612,11 @@ function StatusTab(props: {
         <h2>Unlock</h2>
         <p className="hint">Lifts all time limits (and a lock) for this time.</p>
         <div className="row">
-          <button disabled={busy} onClick={() => act("/api/unlock", { minutes: 30 }, "Unlocked for 30 minutes.")}>30 minutes</button>
-          <button disabled={busy} onClick={() => act("/api/unlock", { minutes: 60 }, "Unlocked for 1 hour.")}>1 hour</button>
+          {UNLOCK_CHOICES.map(([minutes, label]) => (
+            <button key={minutes} disabled={busy} onClick={() => act("/api/unlock", { minutes }, `Unlocked for ${label}.`)}>
+              {label}
+            </button>
+          ))}
           <button disabled={busy} onClick={() => act("/api/unlock", { rest_of_day: true }, "Unlocked for the rest of today.")}>Rest of today</button>
         </div>
       </section>
@@ -1532,9 +1625,9 @@ function StatusTab(props: {
           <h2>End unlock</h2>
           <p className="hint">
             Removes the remaining unlock time: the time limits apply again right away. If today's time is already
-            used up, the media center locks.
+            used up, or the unlock was given while you had locked it, the media center locks.
           </p>
-          <button disabled={busy} onClick={() => act("/api/unlock/end", undefined, "Unlock ended. The time limits apply again.")}>
+          <button disabled={busy} onClick={() => act("/api/unlock/end", undefined, "Unlock ended.")}>
             <Icon name="hourglass" size={16} /> End unlock
           </button>
         </section>
@@ -1562,6 +1655,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   game: "Games",
   program: "Programs",
   emulator: "Emulators",
+  tv: "TV",
+  radio: "Radio",
 };
 const clock = (unix: number) => new Date(unix * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -1605,7 +1700,7 @@ function UsageTab(props: ConfigProps & { setNotice: (n: Notice) => void }) {
           <span>
             Collect usage statistics
             <small>
-              The media center notes on which day, from when to when, which video, music, website, disc, game, emulator or program was
+              The media center notes on which day, from when to when, which video, TV channel, music, radio station, website, disc, game, emulator or program was
               used. Everything stays on this computer.
             </small>
           </span>

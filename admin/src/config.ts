@@ -302,6 +302,10 @@ export interface HomeScreen {
   programs: ProgramSettings[];
   emulators: EmulatorSettings[];
   games: GameSettings;
+  /** TV channels of the built-in list (assets/broadcast/channels.json), by id, in this order. */
+  tv: string[];
+  /** Radio stations of the built-in list, by id, in this order. */
+  radio: string[];
   limits: LimitRule[];
 }
 
@@ -336,6 +340,8 @@ export function newHomeScreen(id: string, name: string): HomeScreen {
     programs: [],
     emulators: [],
     games: { pong: { enabled: false, computer_level: "normal", points_to_win: 7 }, bricks: { enabled: false, lives: 5, sound: false }, blocks: { enabled: false, start_level: 0, sound: false }, dodger: { enabled: false, sound: false, music: false } },
+    tv: [],
+    radio: [],
     limits: [],
   };
 }
@@ -746,6 +752,24 @@ function validateLimits(value: unknown, at: string): LimitRule[] | string {
   return rules;
 }
 
+export const MAX_CHANNELS = 200;
+
+/**
+ * TV channels / radio stations (src/config.rs `validate_channel_ids`): ids like other ids,
+ * each once. Ids the built-in list doesn't know are accepted (the media center skips them).
+ */
+function validateChannelIds(input: unknown, at: string): string[] | string {
+  if (!Array.isArray(input)) return `${at}: must be a list`;
+  if (input.length > MAX_CHANNELS) return `${at}: at most ${MAX_CHANNELS}`;
+  const ids: string[] = [];
+  for (const [i, id] of input.entries()) {
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) return `${at}[${i}]: not a valid id`;
+    if (ids.includes(id)) return `${at}[${i}]: "${id}" is listed twice`;
+    ids.push(id);
+  }
+  return ids;
+}
+
 /** `parental`; in version 1 it also had the time limits (`withLimits`). */
 function validateParental(input: unknown, withLimits: boolean): { parental: ParentalSettings; limits: LimitRule[] } | string {
   if (!isObject(input)) return "parental: must be an object";
@@ -1032,7 +1056,7 @@ export function validateConfig(input: unknown): Validation {
   for (const [i, raw] of list.entries()) {
     const at = `home_screens[${i}]`;
     if (!isObject(raw)) return { ok: false, error: `${at}: must be an object` };
-    const extra = unknownKey(raw, ["id", "name", "default", "home", "discs", "folders", "websites", "programs", "emulators", "games", "limits"], at);
+    const extra = unknownKey(raw, ["id", "name", "default", "home", "discs", "folders", "websites", "programs", "emulators", "games", "tv", "radio", "limits"], at);
     if (extra) return { ok: false, error: extra };
     const idName = checkIdAndName(raw.id, raw.name);
     if (idName) return { ok: false, error: `${at}: ${idName}` };
@@ -1051,6 +1075,12 @@ export function validateConfig(input: unknown): Validation {
       const rules = validateLimits(raw.limits, `${at}.limits`);
       if (typeof rules === "string") return { ok: false, error: rules };
       screen.limits = rules;
+    }
+    for (const field of ["tv", "radio"] as const) {
+      if (raw[field] === undefined) continue;
+      const ids = validateChannelIds(raw[field], `${at}.${field}`);
+      if (typeof ids === "string") return { ok: false, error: ids };
+      screen[field] = ids;
     }
     if (raw.programs !== undefined) {
       if (!Array.isArray(raw.programs)) return { ok: false, error: `${at}.programs: must be a list` };

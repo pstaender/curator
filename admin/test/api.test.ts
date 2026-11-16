@@ -162,6 +162,8 @@ test("reads default config, rejects invalid, saves and applies valid config", as
         programs: [],
         websites: [],
         games: { pong: { enabled: false, computer_level: "normal", points_to_win: 7 }, bricks: { enabled: false, lives: 5, sound: false }, blocks: { enabled: false, start_level: 0, sound: false }, dodger: { enabled: false, sound: false, music: false } },
+        tv: [],
+        radio: [],
         limits: [],
       },
     ],
@@ -329,6 +331,19 @@ test("restart is passed to the media center", async () => {
   const r = await call("POST", "/api/restart");
   expect(r.data).toEqual({ ok: true });
   expect(received).toEqual(["restart"]);
+});
+
+test("channel logos: only the list's own, only after login", async () => {
+  const logo = await fetch(`${base}/api/broadcast/tv/zdf`, { headers: { Cookie: cookie } });
+  expect(logo.status).toBe(200);
+  expect(logo.headers.get("Content-Type")).toBe("image/png");
+  const bytes = new Uint8Array(await logo.arrayBuffer());
+  expect([...bytes.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  expect((await fetch(`${base}/api/broadcast/radio/maus`, { headers: { Cookie: cookie } })).status).toBe(200);
+  expect((await fetch(`${base}/api/broadcast/tv/zdf`)).status).toBe(401);
+  for (const bad of ["tv/unknown", "radio/zdf", "music/zdf", "tv/..%2Fradio%2Fmaus", "tv/%2E%2E"]) {
+    expect((await fetch(`${base}/api/broadcast/${bad}`, { headers: { Cookie: cookie } })).status).not.toBe(200);
+  }
 });
 
 test("search reindex is passed to the media center, with the security checks", async () => {

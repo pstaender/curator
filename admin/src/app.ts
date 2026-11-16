@@ -8,6 +8,7 @@
 // - changing requests need the header `X-Curator: 1` and a matching Origin (CSRF),
 // - all input is validated before anything is written.
 
+import { readChannelLogo } from "./broadcast";
 import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
@@ -574,6 +575,18 @@ export function createAdminServer(options: AdminOptions) {
           if (!wallpaper) return json({ error: "No such wallpaper." }, 404);
           return new Response(new Blob([new Uint8Array(wallpaper.bytes)]), {
             headers: { "Content-Type": wallpaper.type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+          });
+        }),
+      },
+
+      "/api/broadcast/:kind/:id": {
+        // A TV channel's / radio station's logo (built in), for the TV and Radio tabs.
+        GET: api(async (req) => {
+          const { kind, id } = (req as Request & { params: { kind: string; id: string } }).params;
+          const png = await readChannelLogo(kind, id);
+          if (!png) return json({ error: "No such logo." }, 404);
+          return new Response(new Blob([new Uint8Array(png)]), {
+            headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
           });
         }),
       },

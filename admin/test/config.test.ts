@@ -8,6 +8,18 @@ test("the example config is valid", () => {
   if (v.ok) expect(v.config.home_screens[0]!.discs.audio_languages).toEqual(["deu", "eng"]);
 });
 
+test("TV channels and radio stations", () => {
+  const v = validateConfig(example);
+  if (!v.ok) throw new Error(v.error);
+  expect(v.config.home_screens[0]?.tv).toEqual(["kika", "das-erste", "zdf"]);
+  expect(v.config.home_screens[0]?.radio).toEqual(["maus", "wdr-5"]);
+  // Unknown ids are fine (the media center skips them); missing = none.
+  const c = validateConfig({ version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: ["gone"] }] });
+  if (!c.ok) throw new Error(c.error);
+  expect(c.config.home_screens[0]?.tv).toEqual(["gone"]);
+  expect(c.config.home_screens[0]?.radio).toEqual([]);
+});
+
 test("the example folders are valid", () => {
   const v = validateConfig(example);
   expect(v.ok && v.config.home_screens[0]!.folders.map((f) => f.id)).toEqual(["movies", "photos", "stories"]);
@@ -370,6 +382,15 @@ const BAD: unknown[] = [
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", icon: "dragon" }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", shell: true }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x" }, { id: "p", name: "Q", command: "y" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: "zdf" }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: {} }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: [1] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: ["ZDF"] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: ["../zdf"] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: ["zdf", "zdf"] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, radio: ["-a"] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, radio: ["wdr-2", "wdr-2"] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, radio: null }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true }], parental: { limits: [] } },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true }], folders: [] },
   { version: 3, home_screens: [{ id: "a", name: "A", default: true }] },

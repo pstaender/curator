@@ -75,15 +75,17 @@ fn most_specific<'a, T>(
 }
 
 pub fn evaluate(rules: &[LimitRule], situation: &Situation, now: NaiveDateTime) -> Status {
-    if situation.locked_by_parent {
-        return Status::Locked(LockReason::Parent);
-    }
+    // An unlock (PIN / admin panel) beats everything while it lasts, also a parent's lock:
+    // "15 more minutes" over a parent's lock ends locked again (locking ends any unlock).
     if let Some(until) = situation.unlocked_until
         && until > now
     {
         return Status::Allowed {
             remaining_secs: Some((until - now).num_seconds()),
         };
+    }
+    if situation.locked_by_parent {
+        return Status::Locked(LockReason::Parent);
     }
     let today = now.date();
     let mut remaining: Option<i64> = None;
@@ -399,10 +401,26 @@ mod tests {
             evaluate(&rules, &s, at(SAT, "12:31")),
             Status::Locked(LockReason::BudgetUsed)
         );
-        // A parent's lock beats everything.
+        // A parent's lock beats the limits, but not an unlock while it lasts: after it,
+        // locked by the parent again (not back to the limits: they may have time left).
         s.locked_by_parent = true;
         assert_eq!(
             evaluate(&rules, &s, at(SAT, "12:00")),
+            Status::Allowed {
+                remaining_secs: Some(30 * 60)
+            }
+        );
+        assert_eq!(
+            evaluate(&rules, &s, at(SAT, "12:31")),
+            Status::Locked(LockReason::Parent)
+        );
+        let free = Situation {
+            locked_by_parent: true,
+            unlocked_until: Some(at(SAT, "12:30")),
+            ..Default::default()
+        };
+        assert_eq!(
+            evaluate(&[], &free, at(SAT, "12:30")),
             Status::Locked(LockReason::Parent)
         );
     }

@@ -427,8 +427,11 @@ const DE: &[(&str, &str)] = &[
         "Gedrückt halten, um zum Startbildschirm zu gehen …",
     ),
     // Lock screen and time limits
+    ("15 more minutes", "15 Minuten mehr"),
     ("30 more minutes", "30 Minuten mehr"),
+    ("45 more minutes", "45 Minuten mehr"),
     ("1 more hour", "1 Stunde mehr"),
+    ("2 more hours", "2 Stunden mehr"),
     ("Rest of today", "Den Rest des Tages"),
     ("Wrong PIN", "Falsche PIN"),
     ("Locked", "Gesperrt"),
@@ -604,6 +607,44 @@ const DE: &[(&str, &str)] = &[
         "Der Computer konnte nicht ausgeschaltet werden: {error}",
     ),
     ("Exit the media center?", "Mediencenter beenden?"),
+    ("Standby", "Standby"),
+    ("TV", "Fernsehen"),
+    ("Radio", "Radio"),
+    ("Live", "Live"),
+    (
+        "Can't be played right now.  ↑ ↓: other channel   Esc: back",
+        "Kann gerade nicht abgespielt werden.  ↑ ↓: anderer Sender   Esc: zurück",
+    ),
+    (
+        "Could not start TV: no folder for the player's files",
+        "Fernsehen konnte nicht starten: kein Ordner für die Dateien des Players",
+    ),
+    (
+        "Could not start TV: {error}",
+        "Fernsehen konnte nicht starten: {error}",
+    ),
+    (
+        "TV could not be started ({status}).",
+        "Fernsehen konnte nicht gestartet werden ({status}).",
+    ),
+    (
+        "This station can't be played right now.",
+        "Dieser Sender kann gerade nicht abgespielt werden.",
+    ),
+    ("Station {n} of {total}", "Sender {n} von {total}"),
+    (
+        "Enter: pause   ← →: other station   Esc: stop",
+        "Enter: Pause   ← →: anderer Sender   Esc: beenden",
+    ),
+    ("Enter: pause   Esc: stop", "Enter: Pause   Esc: beenden"),
+    (
+        "Saves power; a button or the power button wakes it up",
+        "Spart Strom; eine Taste oder der Einschaltknopf weckt ihn auf",
+    ),
+    (
+        "The computer could not go to standby: {error}",
+        "Der Computer konnte nicht in den Standby gehen: {error}",
+    ),
     ("Exit the media center", "Mediencenter beenden"),
     (
         "Ends the media center and goes back to the login screen",

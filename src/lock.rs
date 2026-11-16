@@ -1,6 +1,7 @@
 //! The lock screen: shown when the time is up, outside the allowed time or when a parent
 //! locked the media center. With a PIN set, a number pad (remote: arrows + OK; keyboard:
-//! digits, Backspace, Enter) unlocks it for 30 minutes, an hour or the rest of the day.
+//! digits, Backspace, Enter) unlocks it for 15, 30 or 45 minutes, 1 or 2 hours or the rest of
+//! the day.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Vec2};
 
@@ -14,9 +15,12 @@ const OK: usize = 11;
 const MAX_DIGITS: usize = 8;
 
 /// Unlock choices after a correct PIN: minutes (`None` = rest of today).
-pub const UNLOCK_CHOICES: [(&str, Option<u32>); 3] = [
+pub const UNLOCK_CHOICES: [(&str, Option<u32>); 6] = [
+    (crate::tr_noop!("15 more minutes"), Some(15)),
     (crate::tr_noop!("30 more minutes"), Some(30)),
+    (crate::tr_noop!("45 more minutes"), Some(45)),
     (crate::tr_noop!("1 more hour"), Some(60)),
+    (crate::tr_noop!("2 more hours"), Some(120)),
     (crate::tr_noop!("Rest of today"), None),
 ];
 

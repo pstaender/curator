@@ -101,6 +101,21 @@ pub fn mpv_media_key(socket: &Path, key: crate::mpris::MediaCommand) {
     mpv_send(socket, &command);
 }
 
+/// A media key while TV runs: next / previous switch the channel (`broadcast::tv_script`),
+/// the others work as in a video.
+pub fn mpv_tv_key(socket: &Path, key: crate::mpris::MediaCommand) {
+    use crate::mpris::MediaCommand;
+    let step = match key {
+        MediaCommand::Next => "1",
+        MediaCommand::Previous => "-1",
+        _ => return mpv_media_key(socket, key),
+    };
+    mpv_send(
+        socket,
+        &serde_json::json!(["script-message", "curator-tv-step", step]),
+    );
+}
+
 /// Show a short text in the running video (e.g. the new volume).
 pub fn mpv_show_text(socket: &Path, text: &str) {
     mpv_send(socket, &serde_json::json!(["show-text", text, 2000]));
@@ -199,6 +214,42 @@ pub fn video_file_command(file: &Path, movie: &MovieOptions) -> Command {
     let mut cmd = mpv_movie(movie);
     // "--" so that no file name can ever be read as an option.
     cmd.arg("--").arg(file);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    cmd
+}
+
+/// TV: a channel's stream, fullscreen like a movie (languages, keys, home button), plus
+/// `script` (`broadcast::tv_script`), which switches channels. mpv stays open when a stream
+/// fails or ends (`--idle`), so the script can say so and the next channel is one press away.
+/// No youtube-dl (it would only be one more program fetching things).
+pub fn tv_command(url: &str, title: &str, script: &Path, movie: &MovieOptions) -> Command {
+    let mut cmd = mpv_movie(movie);
+    cmd.arg("--idle=yes")
+        .arg("--force-window=yes")
+        .arg("--ytdl=no")
+        .arg(format!("--force-media-title={title}"))
+        .arg(format!("--script={}", script.display()))
+        .arg("--")
+        .arg(url);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    cmd
+}
+
+/// Radio: a station's stream without any window, controlled over the IPC socket like the
+/// music player.
+pub fn radio_command(url: &str, ipc_socket: &Path, cache_dir: Option<&Path>) -> Command {
+    let mut cmd = Command::new("mpv");
+    cmd.args([
+        "--no-video",
+        "--force-window=no",
+        "--audio-display=no",
+        "--no-terminal",
+        "--idle=no",
+        "--ytdl=no",
+    ])
+    .arg(format!("--input-ipc-server={}", ipc_socket.display()));
+    mpv_no_writes(&mut cmd, cache_dir);
+    cmd.arg("--").arg(url);
     cmd.stdin(Stdio::null()).stdout(Stdio::null());
     cmd
 }
