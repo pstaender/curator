@@ -398,7 +398,12 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   `WindowLevel::AlwaysOnBottom` (window managers may open the player behind our fullscreen
   window); when the player exits: `Normal` + `Focus` (`ui::App::keep_player_in_front`).
 - **mpv video output:** `--vo=gpu-next,gpu,sdl,x11`; `--cursor-autohide=always` (an air mouse
-  never rests, so the default 1 s autohide never hid it), and no cursor over our "Playing…" screen. Xv/VDPAU are skipped: without a usable GPU
+  never rests, so the default 1 s autohide never hid it), and no cursor over our "Playing…" screen
+  (`ViewportCommand::CursorVisible(false)` while any player runs: cage keeps the image of the
+  window the pointer was over until it moves, and egui's `CursorIcon::None` does nothing while
+  it doesn't know the pointer position). Sound: mpv's videos get `PIPEWIRE_PROPS` with
+  `media.role = "Music"` (`player::MPV_PIPEWIRE_PROPS`): WirePlumber stores volume / mute /
+  output per role, and a bad saved "Movie" entry silenced every video while music played. Xv/VDPAU are skipped: without a usable GPU
   (e.g. over RDP, display `:10`) mpv hung on Xv with a tiny invisible window. VLC gets
   `--no-spdif` (decode the audio; HDMI passthrough failed), `--no-qt-privacy-ask` (no first-run dialog) and deinterlacing always on
   (`--deinterlace=1 --deinterlace-mode=yadif`; disc menus and extras are often interlaced).

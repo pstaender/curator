@@ -135,8 +135,16 @@ fn mpv_send(socket: &Path, command: &serde_json::Value) {
 
 /// mpv for a movie (disc main movie or video file): fullscreen, languages, resume position,
 /// IPC socket for position tracking, nothing written next to the media.
+/// PipeWire stream properties for mpv's videos: the role music and radio have.
+/// WirePlumber keeps volume, mute and output per role (`restore-stream`), and mpv says
+/// "Movie" for anything with a picture; a "Movie" entry saved muted (or on another output)
+/// silenced every video while music and radio played and the system volume said 100 %.
+/// One role for everything we play: the sound of videos is the sound of music.
+pub const MPV_PIPEWIRE_PROPS: &str = "{ media.role = \"Music\" }";
+
 fn mpv_movie(movie: &MovieOptions) -> Command {
     let mut cmd = Command::new("mpv");
+    cmd.env("PIPEWIRE_PROPS", MPV_PIPEWIRE_PROPS);
     cmd.arg("--fullscreen")
         .arg("--no-terminal")
         // GPU first; then SDL/X11. The old Xv/VDPAU outputs are skipped: without a usable GPU
@@ -715,6 +723,17 @@ pub fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn videos_play_with_the_role_of_music() {
+        let cmd = video_file_command(Path::new("/m/a.mkv"), &MovieOptions::default());
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert!(env.contains(&(
+            std::ffi::OsStr::new("PIPEWIRE_PROPS"),
+            Some(std::ffi::OsStr::new(MPV_PIPEWIRE_PROPS))
+        )));
+        assert!(MPV_PIPEWIRE_PROPS.contains("media.role = \"Music\""));
+    }
 
     #[test]
     fn emulators_are_asked_to_quit_on_their_input() {

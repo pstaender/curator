@@ -2944,6 +2944,13 @@ impl App {
         };
         self.ctx
             .send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+        // No cursor of ours over the player. A Wayland compositor shows the image the
+        // window under the pointer set last, until the pointer moves (cage tells the player
+        // only then that it is under it), so ours stayed over the video. egui's own hiding
+        // (`CursorIcon::None`) does nothing while it doesn't know where the pointer is
+        // (after the remote's OK, or a player before), so tell the window directly.
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::CursorVisible(!playing));
         if !playing {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -3953,8 +3960,9 @@ impl eframe::App for App {
         }
 
         self.hide_cursor_in_games(&ctx);
-        // A video starting (or our window seen behind it): no cursor, like in mpv.
-        if matches!(&self.screen, Screen::Playing { kind, .. } if kind.is_media()) {
+        // A player starting (or our window seen behind it): no cursor, like in mpv (also
+        // `keep_player_in_front`; a frame that set the default icon would show it again).
+        if matches!(&self.screen, Screen::Playing { .. }) {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
 
