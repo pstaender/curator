@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { link, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { WALLPAPER_NAME, type Config } from "./config";
+import { TILE_IMAGE_NAME, WALLPAPER_NAME, type Config } from "./config";
 
 export const MAX_WALLPAPER_BYTES = 10 * 1024 * 1024;
 /** An upload is only in the settings after saving them; give that time. */
@@ -26,6 +26,15 @@ export function defaultWallpaperDir(env = process.env): string {
   const data = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
   return join(data, "curator", "wallpapers");
 }
+
+/** Program and emulator tile pictures: $XDG_DATA_HOME/curator/images/, stored the same way (no AVIF). */
+export function defaultTileImageDir(env = process.env): string {
+  const data = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  return join(data, "curator", "images");
+}
+
+export const TILE_IMAGE_TYPES: readonly WallpaperType[] = ["jpg", "png", "webp"];
+const ALL_TYPES: readonly WallpaperType[] = ["jpg", "png", "webp", "avif"];
 
 const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
 
@@ -71,7 +80,12 @@ async function readLimited(body: ReadableStream<Uint8Array>, limit: number): Pro
 }
 
 /** Store an uploaded wallpaper under a new random name (never over a file); returns the name. */
-export async function storeWallpaper(dir: string, length: number, body: ReadableStream<Uint8Array> | null): Promise<string> {
+export async function storeWallpaper(
+  dir: string,
+  length: number,
+  body: ReadableStream<Uint8Array> | null,
+  allowed: readonly WallpaperType[] = ALL_TYPES,
+): Promise<string> {
   if (Number.isFinite(length) && length > MAX_WALLPAPER_BYTES) {
     throw new WallpaperError(`The picture is too big (at most ${MAX_WALLPAPER_BYTES / 1024 ** 2} MB).`, 413);
   }
@@ -79,7 +93,9 @@ export async function storeWallpaper(dir: string, length: number, body: Readable
   const bytes = await readLimited(body, MAX_WALLPAPER_BYTES);
   if (bytes.length === 0) throw new WallpaperError("The file is empty.", 400);
   const type = detectWallpaperType(bytes);
-  if (!type) throw new WallpaperError("This is not a JPEG, PNG, WebP or AVIF picture.", 400);
+  if (!type || !allowed.includes(type)) {
+    throw new WallpaperError(allowed.includes("avif") ? "This is not a JPEG, PNG, WebP or AVIF picture." : "This is not a JPEG, PNG or WebP picture.", 400);
+  }
   await mkdir(dir, { recursive: true });
   const part = join(dir, `.${randomUUID()}.part`);
   const file = await open(part, "wx", 0o644);
@@ -106,8 +122,8 @@ export async function storeWallpaper(dir: string, length: number, body: Readable
 }
 
 /** A stored wallpaper for the preview, or null (only names like ours). */
-export async function readWallpaper(dir: string, name: string): Promise<{ bytes: Buffer; type: string } | null> {
-  if (!WALLPAPER_NAME.test(name)) return null;
+export async function readWallpaper(dir: string, name: string, pattern = WALLPAPER_NAME): Promise<{ bytes: Buffer; type: string } | null> {
+  if (!pattern.test(name)) return null;
   const extension = name.slice(name.lastIndexOf(".") + 1) as WallpaperType;
   try {
     const path = join(dir, name);
@@ -121,10 +137,20 @@ export async function readWallpaper(dir: string, name: string): Promise<{ bytes:
 /** Remove wallpapers no home screen uses any more (only names like ours, not fresh ones). */
 export async function pruneWallpapers(dir: string, config: Config, now = Date.now()): Promise<number> {
   const used = new Set(config.home_screens.map((s) => s.home.wallpaper).filter((w): w is string => w !== null));
+  return pruneUnused(dir, used, WALLPAPER_NAME, now);
+}
+
+/** Remove tile pictures no program or emulator uses any more (like pruneWallpapers). */
+export async function pruneTileImages(dir: string, config: Config, now = Date.now()): Promise<number> {
+  const used = new Set(config.home_screens.flatMap((s) => [...s.programs, ...s.emulators].flatMap((item) => (item.image ? [item.image] : []))));
+  return pruneUnused(dir, used, TILE_IMAGE_NAME, now);
+}
+
+async function pruneUnused(dir: string, used: Set<string>, pattern: RegExp, now: number): Promise<number> {
   let removed = 0;
   const names = await readdir(dir).catch(() => [] as string[]);
   for (const name of names) {
-    if (!WALLPAPER_NAME.test(name) || used.has(name)) continue;
+    if (!pattern.test(name) || used.has(name)) continue;
     const path = join(dir, name);
     const info = await stat(path).catch(() => null);
     if (!info?.isFile() || now - info.mtimeMs < UNUSED_FOR_MS) continue;

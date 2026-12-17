@@ -178,6 +178,31 @@ test("theme and wallpaper", () => {
   expect(validateConfig({ version: 1, home: { wallpaper: null } }).ok).toBe(true);
 });
 
+test("tile pictures of programs and emulators", () => {
+  const image = `${"0123456789abcdef".repeat(2)}.webp`;
+  const v = validateConfig({
+    version: 2,
+    home_screens: [
+      {
+        id: "a",
+        name: "A",
+        default: true,
+        programs: [
+          { id: "p", name: "P", command: "x", image },
+          { id: "q", name: "Q", command: "x", image: null },
+        ],
+        emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image }],
+      },
+    ],
+  });
+  expect(v.ok).toBe(true);
+  if (!v.ok) return;
+  const screen = v.config.home_screens[0]!;
+  expect(screen.programs[0]!.image).toBe(image);
+  expect("image" in screen.programs[1]!).toBe(false);
+  expect(screen.emulators[0]!.image).toBe(image);
+});
+
 test("paths are checked like on the Rust side", () => {
   for (const ok of ["/", "/a", "/srv/media movies/x.y", "/a/.hidden"]) expect(isNormalizedAbsolutePath(ok)).toBe(true);
   for (const bad of ["", "a", "/a/", "//a", "/a/./b", "/a/..", "/a/../b", "/a\0b"]) expect(isNormalizedAbsolutePath(bad)).toBe(false);
@@ -362,6 +387,16 @@ const BAD: unknown[] = [
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "dos", dos: { drives: [{ letter: "C", path: "/g" }], x: 1 } }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "dos", dos: [] }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image: "../a.png" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", image: "../a.png" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image: "0123456789abcdef0123456789abcdef.avif" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", image: "0123456789abcdef0123456789abcdef.avif" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image: "0123456789abcdef0123456789abcdef.gif" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", image: "0123456789abcdef0123456789abcdef.gif" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image: 5 }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", image: 5 }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc" }, image: "" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", image: "" }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.exe" } }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "a.sfc" } }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, emulators: [{ id: "e", name: "E", system: "snes", snes: { rom: "/a.sfc", filter: "blur" } }] }] },

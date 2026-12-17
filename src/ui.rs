@@ -42,6 +42,10 @@ const COVERED_AFTER: Duration = Duration::from_millis(500);
 
 /// See `App::just_opened`.
 const JUST_OPENED: Duration = Duration::from_millis(350);
+
+/// A PIN entered to switch the home screen also counts for a lock found on the new one
+/// within this time (see `App::pin_switched`).
+const PIN_SWITCH_CARRIES: Duration = Duration::from_secs(10);
 /// Tile text: fixed sizes (never shrunk to fit; long text gets "…" instead), and their
 /// distance from the tile's bottom edge.
 const TILE_TITLE_FONT: f32 = 32.0;
@@ -809,6 +813,9 @@ pub struct App {
     top_focus: Option<TopButton>,
     /// Asking for the PIN to exit the media center.
     exit_view: Option<LockView>,
+    /// When a parent last entered the PIN to switch the home screen: a lock on the new one
+    /// (locks are per home screen) then offers the unlock choices without asking again.
+    pin_switched: Option<Instant>,
     /// Since when a gamepad holds select + start (closes a program).
     pad_close_since: Option<Instant>,
     /// The power button being held (log out / shut down).
@@ -833,6 +840,11 @@ pub struct App {
     tv_title: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
     logo_tx: Sender<(String, std::time::SystemTime, Result<Picture, String>)>,
     logo_rx: Receiver<(String, std::time::SystemTime, Result<Picture, String>)>,
+    /// Program and emulator tile pictures by file name (never changed: a new upload gets a
+    /// new name); `None`: loading or unreadable.
+    tile_images: HashMap<String, Option<egui::TextureHandle>>,
+    tile_image_tx: Sender<(String, Result<Picture, String>)>,
+    tile_image_rx: Receiver<(String, Result<Picture, String>)>,
     picture_tx: Sender<(PathBuf, Result<Picture, String>)>,
     picture_rx: Receiver<(PathBuf, Result<Picture, String>)>,
     /// Whether our window is currently pushed below a running player.
@@ -906,6 +918,7 @@ impl App {
         let (pin_tx, pin_rx) = mpsc::channel();
         let (media_tx, media_rx) = mpsc::channel();
         let (logo_tx, logo_rx) = mpsc::channel();
+        let (tile_image_tx, tile_image_rx) = mpsc::channel();
         let repaint = ctx.clone();
         let mpris = Mpris::start(media_tx, move || repaint.request_repaint());
         let repaint = ctx.clone();
@@ -942,6 +955,7 @@ impl App {
             focus: (0, 0),
             top_focus: None,
             exit_view: None,
+            pin_switched: None,
             pad_close_since: None,
             power_hold: Default::default(),
             row_scroll_x: HashMap::new(),
@@ -956,6 +970,9 @@ impl App {
             tv_title: None,
             logo_tx,
             logo_rx,
+            tile_images: HashMap::new(),
+            tile_image_tx,
+            tile_image_rx,
             picture_tx,
             picture_rx,
             window_below_player: false,
@@ -2205,6 +2222,48 @@ impl App {
         }
     }
 
+    /// Load the program and emulator tiles' pictures of all home screens (read-only, in a
+    /// thread), drop those no longer used.
+    fn check_tile_images(&mut self) {
+        let wanted: std::collections::HashSet<String> = {
+            let state = self.config.lock().unwrap_or_else(|p| p.into_inner());
+            state
+                .config
+                .home_screens
+                .iter()
+                .flat_map(|s| {
+                    let programs = s.programs.iter().filter_map(|p| p.image.clone());
+                    programs.chain(s.emulators.iter().filter_map(|e| e.image.clone()))
+                })
+                .filter(|name| crate::config::valid_tile_image_name(name))
+                .collect()
+        };
+        self.tile_images.retain(|name, _| wanted.contains(name));
+        let Some(dir) = store::tile_images_dir() else {
+            return;
+        };
+        for name in wanted {
+            if self.tile_images.contains_key(&name) {
+                continue;
+            }
+            self.tile_images.insert(name.clone(), None);
+            let (tx, ctx, path) = (
+                self.tile_image_tx.clone(),
+                self.ctx.clone(),
+                dir.join(&name),
+            );
+            std::thread::spawn(move || {
+                let _ = tx.send((name, pictures::load(&path, 512, 512)));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    /// A program or emulator tile's own picture, once loaded.
+    fn tile_image(&self, name: Option<&str>) -> Option<&egui::TextureHandle> {
+        self.tile_images.get(name?)?.as_ref()
+    }
+
     fn poll_background(&mut self) {
         // Search indexes: built for new or changed folders (checked every few seconds).
         if self
@@ -2335,6 +2394,25 @@ impl App {
             self.ctx.request_repaint_after(Duration::from_secs(5));
             let websites = self.all_websites();
             self.check_logos(&websites);
+            self.check_tile_images();
+        }
+        while let Ok((name, result)) = self.tile_image_rx.try_recv() {
+            if !self.tile_images.contains_key(&name) {
+                continue; // no longer used
+            }
+            match result {
+                Ok(p) => {
+                    let image =
+                        egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
+                    let texture = self.ctx.load_texture(
+                        format!("tile-{name}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.tile_images.insert(name, Some(texture));
+                }
+                Err(e) => log::warn!("tile picture {name}: {e}"),
+            }
         }
         while let Ok((id, modified, result)) = self.logo_rx.try_recv() {
             match result {
@@ -2601,7 +2679,15 @@ impl App {
                 None => {
                     log::info!("locking: {}", limits::reason_text(&reason));
                     self.stop_everything();
-                    self.lock = Some(LockView::new(reason));
+                    let mut view = LockView::new(reason);
+                    if self
+                        .pin_switched
+                        .take()
+                        .is_some_and(|t| t.elapsed() < PIN_SWITCH_CARRIES)
+                    {
+                        view.pin_already_entered();
+                    }
+                    self.lock = Some(view);
                 }
             },
             Status::Allowed { .. } => {
@@ -2855,7 +2941,10 @@ impl App {
                 match purpose {
                     Purpose::Exit => self.exit_now(),
                     Purpose::ShutDown => self.shut_down(),
-                    Purpose::Switch { id, .. } => self.switch_home_screen(&id),
+                    Purpose::Switch { id, .. } => {
+                        self.pin_switched = Some(Instant::now());
+                        self.switch_home_screen(&id);
+                    }
                 }
             }
             LockAction::Cancel => self.exit_view = None,
@@ -4230,6 +4319,7 @@ impl App {
                         s,
                         &programs[i].name,
                         programs[i].icon,
+                        self.tile_image(programs[i].image.as_deref()),
                         focus,
                     ),
                     RowKind::Tv | RowKind::Radio => {
@@ -4255,7 +4345,8 @@ impl App {
                             EmulatorSystem::Dos => ProgramIcon::Computer,
                             EmulatorSystem::Snes => ProgramIcon::Gamepad,
                         };
-                        paint_program_tile(painter, rect, s, &emulators[i].name, icon, focus)
+                        let image = self.tile_image(emulators[i].image.as_deref());
+                        paint_program_tile(painter, rect, s, &emulators[i].name, icon, image, focus)
                     }
                 }
                 // Emulator games have start options (long press): they start on release.
@@ -6298,6 +6389,7 @@ fn paint_program_tile(
     s: f32,
     name: &str,
     icon: crate::config::ProgramIcon,
+    image: Option<&egui::TextureHandle>,
     focus: f32,
 ) {
     let rect = rect.expand(focus * 12.0 * s);
@@ -6311,8 +6403,35 @@ fn paint_program_tile(
             StrokeKind::Outside,
         );
     }
-    let center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.36);
-    paint_program_icon(painter, center, rect.width() * 0.27, icon);
+    match image {
+        Some(texture) => {
+            // The admin's own picture (box art, a screenshot …), whole, above the name.
+            let area = Rect::from_min_max(
+                rect.min + Vec2::splat(18.0 * s),
+                Pos2::new(
+                    rect.max.x - 18.0 * s,
+                    rect.max.y - (TILE_TITLE_Y + 14.0) * s,
+                ),
+            );
+            let size = texture.size_vec2();
+            let scale = (area.width() / size.x).min(area.height() / size.y);
+            painter.add(
+                egui::epaint::RectShape::filled(
+                    Rect::from_center_size(area.center(), size * scale),
+                    CornerRadius::same((10.0 * s) as u8),
+                    Color32::WHITE,
+                )
+                .with_texture(
+                    texture.id(),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                ),
+            );
+        }
+        None => {
+            let center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.36);
+            paint_program_icon(painter, center, rect.width() * 0.27, icon);
+        }
+    }
     paint_tile_texts(painter, rect, s, name, "", 1.0);
 }
 

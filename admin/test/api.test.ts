@@ -42,6 +42,7 @@ beforeAll(async () => {
     remotePowerRule: join(configDir, "remote-power.rules"),
     libraryDir: join(configDir, "library"),
     wallpaperDir: join(configDir, "wallpapers"),
+    tileImageDir: join(configDir, "images"),
     listMediaCenters: async () => runningPids,
   });
   base = `http://127.0.0.1:${server.port}`;
@@ -264,6 +265,47 @@ test("wallpapers: uploaded by their magic bytes, served, path names refused", as
   }
   // The other routes keep their small body limit.
   expect((await call("PUT", "/api/config", { version: 2, padding: "x".repeat(70 * 1024) })).status).toBe(400);
+});
+
+test("tile pictures: JPEG, PNG or WebP, served, no AVIF, no path names", async () => {
+  const upload = (body: Uint8Array, headers: Record<string, string> = { "X-Curator": "1", Cookie: cookie }) =>
+    fetch(`${base}/api/tile-image`, { method: "POST", headers, body: body as BodyInit });
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+  const res = await upload(png);
+  expect(res.status).toBe(200);
+  const { file } = (await res.json()) as { file: string };
+  expect(file).toMatch(/^[0-9a-f]{32}\.png$/);
+  expect(new Uint8Array(readFileSync(join(configDir, "images", file)))).toEqual(png as Uint8Array<ArrayBuffer>);
+  const served = await fetch(`${base}/api/tile-image/${file}`, { headers: { Cookie: cookie } });
+  expect(served.status).toBe(200);
+  expect(served.headers.get("content-type")).toBe("image/png");
+  expect((await fetch(`${base}/api/tile-image/${file}`)).status).toBe(401);
+  const avif = new Uint8Array([0, 0, 0, 16, ..."ftypavif".split("").map((c) => c.charCodeAt(0)), 0, 0, 0, 0]);
+  expect((await upload(avif)).status).toBe(400);
+  expect((await upload(png, { Cookie: cookie })).status).toBe(403);
+  expect((await upload(png, { "X-Curator": "1" })).status).toBe(401);
+  for (const name of ["..%2Fsecret.jpg", `${"a".repeat(32)}.avif`, `${"a".repeat(32)}.jpg`]) {
+    expect((await fetch(`${base}/api/tile-image/${name}`, { headers: { Cookie: cookie } })).status).toBe(404);
+  }
+});
+
+test("tile pictures no program or emulator uses go away, later and only ours", async () => {
+  const { pruneTileImages } = await import("../src/wallpapers");
+  const { defaultConfig, newEmulator } = await import("../src/config");
+  const { utimesSync } = await import("node:fs");
+  const dir = join(configDir, "prune-images");
+  mkdirSync(dir, { recursive: true });
+  const [program, emulator, unused, other] = [`${"1".repeat(32)}.png`, `${"2".repeat(32)}.jpg`, `${"3".repeat(32)}.webp`, "notes.txt"];
+  for (const name of [program, emulator, unused, other]) writeFileSync(join(dir, name), "x");
+  const config = defaultConfig();
+  config.home_screens[0]!.programs.push({ id: "p", name: "P", command: "x", args: [], icon: "app", image: program });
+  config.home_screens[0]!.emulators.push({ ...newEmulator("e"), image: emulator });
+  expect(await pruneTileImages(dir, config)).toBe(0); // fresh: may still be saved
+  const old = new Date(Date.now() - 2 * 86400_000);
+  for (const name of [program, emulator, unused, other]) utimesSync(join(dir, name), old, old);
+  expect(await pruneTileImages(dir, config)).toBe(1);
+  expect([program, emulator, other].every((n) => existsSync(join(dir, n)))).toBe(true);
+  expect(existsSync(join(dir, unused))).toBe(false);
 });
 
 test("wallpapers no home screen uses go away, later and only ours", async () => {

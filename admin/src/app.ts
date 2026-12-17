@@ -27,9 +27,18 @@ import { readJson, writeJsonAtomic } from "./files";
 import { defaultLogoDir, readLogo, refreshLogos, updateLogo } from "./logos";
 import { Aerial, sourceFor } from "./aerial";
 import { mediaCenterPids } from "./processes";
-import { AERIAL_QUALITIES, type AerialQuality } from "./config";
+import { AERIAL_QUALITIES, TILE_IMAGE_NAME, type AerialQuality } from "./config";
 import { DEFAULT_HOST, isAllowedHost, isLoopbackAddress, SETTINGS_FILE } from "./settings";
-import { defaultWallpaperDir, pruneWallpapers, readWallpaper, storeWallpaper, WallpaperError } from "./wallpapers";
+import {
+  defaultTileImageDir,
+  defaultWallpaperDir,
+  pruneTileImages,
+  pruneWallpapers,
+  readWallpaper,
+  storeWallpaper,
+  TILE_IMAGE_TYPES,
+  WallpaperError,
+} from "./wallpapers";
 import { defaultLibraryDir, MAX_DOS_UPLOAD_BYTES, pruneLibrary, safeFileName, storeUpload, UploadError } from "./emulator-library";
 
 export interface AdminOptions {
@@ -54,6 +63,8 @@ export interface AdminOptions {
   libraryDir?: string;
   /** Uploaded home screen wallpapers ($XDG_DATA_HOME/curator/wallpapers). */
   wallpaperDir?: string;
+  /** Uploaded program / emulator tile pictures ($XDG_DATA_HOME/curator/images). */
+  tileImageDir?: string;
   /** The udev rule that takes the remote's power key away from logind. */
   remotePowerRule?: string;
   /** Tests only: the running media centers' pids (default: from /proc). */
@@ -151,6 +162,7 @@ export function createAdminServer(options: AdminOptions) {
   const statisticsDir = options.statisticsDir ?? defaultStatisticsDir();
   const libraryDir = options.libraryDir ?? defaultLibraryDir();
   const wallpaperDir = options.wallpaperDir ?? defaultWallpaperDir();
+  const tileImageDir = options.tileImageDir ?? defaultTileImageDir();
   /** Can change while running (Password & PIN → Admin interface). */
   let allowedHosts = options.allowedHosts ?? [];
   const serverSettingsPath = join(options.configDir, SETTINGS_FILE);
@@ -318,6 +330,7 @@ export function createAdminServer(options: AdminOptions) {
             aerial.sync(v.config.screensaver);
             void pruneLibrary(libraryDir, v.config);
             void pruneWallpapers(wallpaperDir, v.config).catch((e) => console.warn(`wallpapers: ${(e as Error).message}`));
+            void pruneTileImages(tileImageDir, v.config).catch((e) => console.warn(`tile pictures: ${(e as Error).message}`));
             return json(result);
           },
           { mutating: true },
@@ -575,6 +588,33 @@ export function createAdminServer(options: AdminOptions) {
           if (!wallpaper) return json({ error: "No such wallpaper." }, 404);
           return new Response(new Blob([new Uint8Array(wallpaper.bytes)]), {
             headers: { "Content-Type": wallpaper.type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+          });
+        }),
+      },
+
+      "/api/tile-image": {
+        // A program's / emulator's own tile picture: raw body (at most 10 MB), JPEG/PNG/WebP by magic bytes.
+        POST: api(
+          async (req) => {
+            try {
+              const length = Number(req.headers.get("content-length") ?? "NaN");
+              return json({ file: await storeWallpaper(tileImageDir, length, req.body, TILE_IMAGE_TYPES) });
+            } catch (e) {
+              if (e instanceof WallpaperError) return json({ error: e.message }, e.status);
+              return json({ error: `The picture could not be stored: ${(e as Error).message}` }, 500);
+            }
+          },
+          { mutating: true },
+        ),
+      },
+
+      "/api/tile-image/:file": {
+        GET: api(async (req) => {
+          const name = (req as Request & { params: { file: string } }).params.file;
+          const image = await readWallpaper(tileImageDir, name, TILE_IMAGE_NAME);
+          if (!image) return json({ error: "No such picture." }, 404);
+          return new Response(new Blob([new Uint8Array(image.bytes)]), {
+            headers: { "Content-Type": image.type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
           });
         }),
       },

@@ -762,6 +762,7 @@ mod tests {
             args: args.iter().map(|a| a.to_string()).collect(),
             working_dir: None,
             icon: Default::default(),
+            image: None,
         }
     }
 

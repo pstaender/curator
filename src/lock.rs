@@ -130,6 +130,14 @@ impl LockView {
         })
     }
 
+    /// The PIN was just entered for something else (switching to this home screen): show the
+    /// unlock choices right away ("Cancel" there leads to the number pad).
+    pub fn pin_already_entered(&mut self) {
+        if self.purpose.is_none() {
+            self.unlock_menu = Some(0);
+        }
+    }
+
     pub fn pin_checked(&mut self, ok: bool) {
         self.checking = false;
         self.entered.clear();
@@ -418,5 +426,22 @@ impl LockView {
             None => {}
         }
         LockAction::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pin_entered_for_switching_opens_the_unlock_choices() {
+        let mut lock = LockView::new(LockReason::Parent);
+        lock.pin_already_entered();
+        assert_eq!(lock.unlock_menu, Some(0));
+        // Never for a screen that asks for the PIN itself (exit, shut down, switch).
+        let mut exit = LockView::for_purpose(Purpose::Exit);
+        exit.pin_already_entered();
+        assert_eq!(exit.unlock_menu, None);
+        assert!(!exit.confirmed);
     }
 }

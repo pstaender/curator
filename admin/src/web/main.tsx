@@ -2532,6 +2532,66 @@ function EmulatorsSection(props: { emulators: EmulatorSettings[]; allIds: string
   );
 }
 
+const TILE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/** A program's / emulator's own picture on its TV tile instead of the icon (box art, a
+ * screenshot …): uploaded at once, in the settings after "Save and apply". */
+function TileImageField(props: { image: string | undefined; onChange: (image: string | undefined) => void }) {
+  const { image } = props;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const upload = async (file: File) => {
+    setError(null);
+    if (file.size > MAX_WALLPAPER_BYTES) return setError("The picture is too big (at most 10 MB).");
+    if (file.size === 0) return setError("The file is empty.");
+    setBusy(true);
+    try {
+      const res = await fetch("/api/tile-image", { method: "POST", headers: { "X-Curator": "1", "Content-Type": "application/octet-stream" }, body: file });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Upload failed (${res.status})`);
+      props.onChange(data.file);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="field">
+      <span>Picture on the tile (optional)</span>
+      <div className="wallpaper">
+        <div className="wallpaper-preview tile-image">
+          {image ? <img key={image} src={`/api/tile-image/${image}`} alt="" /> : <span className="hint">icon</span>}
+        </div>
+        <div className="row">
+          <label className={`upload small${busy ? " busy" : ""}`}>
+            <button type="button" className="small" disabled={busy} onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement).click()}>
+              {busy ? "Uploading…" : image ? "Choose another picture…" : "Choose a picture…"}
+            </button>
+            <input
+              type="file"
+              hidden
+              accept={TILE_IMAGE_TYPES.join(",")}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void upload(file);
+              }}
+            />
+          </label>
+          {image && (
+            <button type="button" className="small" disabled={busy} onClick={() => props.onChange(undefined)}>
+              <Icon name="trash" size={16} /> Remove
+            </button>
+          )}
+        </div>
+      </div>
+      <small className="hint">JPEG, PNG or WebP, at most 10 MB, e.g. the game's box or a screenshot. Shown whole above the name; without one, the icon.</small>
+      {error && <small className="hint" style={{ color: "var(--err-text)" }}>{error}</small>}
+    </div>
+  );
+}
+
 /** Upload a game file into curator's own folder; `onDone` gets its path there. */
 function UploadButton(props: { kind: "dos" | "snes"; onDone: (path: string) => void }) {
   const [busy, setBusy] = useState(false);
@@ -2602,6 +2662,13 @@ function EmulatorEditor(props: { emulator: EmulatorSettings; onChange: (e: Emula
         </label>
         <button onClick={props.onRemove} aria-label={`Remove ${emulator.name || "game"}`}>Remove</button>
       </div>
+      <TileImageField
+        image={emulator.image}
+        onChange={(image) => {
+          const { image: _old, ...rest } = emulator;
+          onChange(image ? { ...rest, image } : rest);
+        }}
+      />
       <label className="field">
         <span>System</span>
         <select value={emulator.system} onChange={(e) => onChange({ ...emulator, system: e.target.value as EmulatorSettings["system"] })}>
@@ -2759,8 +2826,15 @@ function ProgramsSection(props: { programs: ProgramSettings[]; allIds: string[];
             </label>
             <button onClick={() => onChange(programs.filter((_, j) => j !== i))} aria-label={`Remove ${program.name || "program"}`}>Remove</button>
           </div>
+          <TileImageField
+            image={program.image}
+            onChange={(image) => {
+              const { image: _old, ...rest } = program;
+              onChange(programs.map((p, j) => (j === i ? (image ? { ...rest, image } : rest) : p)));
+            }}
+          />
           <label className="field">
-            <span>Icon</span>
+            <span>{program.image ? "Icon (if the picture can't be shown)" : "Icon"}</span>
             <select value={program.icon} onChange={(e) => update(i, { icon: e.target.value as ProgramIcon })}>
               {PROGRAM_ICONS.map((icon) => (
                 <option key={icon} value={icon}>{PROGRAM_ICON_LABELS[icon]}</option>

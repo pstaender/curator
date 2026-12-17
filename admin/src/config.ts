@@ -99,6 +99,8 @@ export interface EmulatorSettings {
   system: "dos" | "snes";
   dos: DosOptions;
   snes: SnesOptions;
+  /** Own picture for the tile instead of the icon (TILE_IMAGE_NAME, uploaded in the admin panel). */
+  image?: string;
 }
 
 export function newEmulator(id: string): EmulatorSettings {
@@ -123,6 +125,8 @@ export interface ProgramSettings {
   args: string[];
   working_dir?: string;
   icon: ProgramIcon;
+  /** Own picture for the tile instead of the icon (TILE_IMAGE_NAME, uploaded in the admin panel). */
+  image?: string;
 }
 
 export interface WebsiteSettings {
@@ -157,6 +161,15 @@ export type Theme = (typeof THEMES)[number];
 /** A stored wallpaper's name: 32 random hex digits and the type found by its magic bytes. */
 export const WALLPAPER_NAME = /^[0-9a-f]{32}\.(jpg|png|webp|avif)$/;
 export const MAX_WALLPAPER_BLUR = 100;
+/** A stored program / emulator tile picture: like a wallpaper's name, without AVIF. */
+export const TILE_IMAGE_NAME = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
+
+/** `image` of a program or emulator: absent or null = the icon. */
+function checkTileImage(image: unknown): string | null | undefined {
+  if (image === undefined || image === null) return undefined;
+  if (typeof image !== "string" || !TILE_IMAGE_NAME.test(image)) return null;
+  return image;
+}
 
 export const LANGUAGES = ["auto", "en", "de"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -575,7 +588,7 @@ function validateSnes(input: unknown, needed: boolean, out: SnesOptions): string
 
 function validateEmulator(input: unknown): EmulatorSettings | string {
   if (!isObject(input)) return "must be an object";
-  const extra = unknownKey(input, ["id", "name", "system", "dos", "snes"], "emulator");
+  const extra = unknownKey(input, ["id", "name", "system", "dos", "snes", "image"], "emulator");
   if (extra) return extra;
   const idName = checkIdAndName(input.id, input.name);
   if (idName) return idName;
@@ -587,12 +600,15 @@ function validateEmulator(input: unknown): EmulatorSettings | string {
   if (dos) return dos;
   const snes = validateSnes(input.snes ?? {}, input.system === "snes", emulator.snes);
   if (snes) return snes;
+  const image = checkTileImage(input.image);
+  if (image === null) return "image: not a stored picture's file name";
+  if (image) emulator.image = image;
   return emulator;
 }
 
 function validateProgram(input: unknown): ProgramSettings | string {
   if (!isObject(input)) return "must be an object";
-  const extra = unknownKey(input, ["id", "name", "command", "args", "working_dir", "icon"], "program");
+  const extra = unknownKey(input, ["id", "name", "command", "args", "working_dir", "icon", "image"], "program");
   if (extra) return extra;
   const idName = checkIdAndName(input.id, input.name);
   if (idName) return idName;
@@ -624,6 +640,9 @@ function validateProgram(input: unknown): ProgramSettings | string {
     if (!PROGRAM_ICONS.includes(input.icon as ProgramIcon)) return `icon: one of ${PROGRAM_ICONS.join(", ")}`;
     program.icon = input.icon as ProgramIcon;
   }
+  const image = checkTileImage(input.image);
+  if (image === null) return "image: not a stored picture's file name";
+  if (image) program.image = image;
   return program;
 }
 

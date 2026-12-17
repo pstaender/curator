@@ -128,6 +128,12 @@ pub fn wallpapers_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("wallpapers"))
 }
 
+/// `$XDG_DATA_HOME/curator/images`: pictures for program and emulator tiles (uploaded in
+/// the admin panel; data, so a cleared cache keeps them).
+pub fn tile_images_dir() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP).join("images"))
+}
+
 /// `$XDG_CACHE_HOME/curator/search`: the search indexes (`search.rs`), one file per folder.
 pub fn search_index_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join(APP).join("search"))

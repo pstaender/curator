@@ -125,7 +125,8 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   shared; the active one is stored (`Stored.active`), so a restart can't switch to a less
   restricted one. Switching: admin panel → Status (`switch_home_screen`) or on the TV (button
   left of the power button, only with more than one; asks for the PIN via
-  `LockView::for_purpose`). Admin: bar above the per-home-screen tabs (select, New, Rename,
+  `LockView::for_purpose`). A lock on the new home screen found within 10 s of that PIN
+  (`App::pin_switched`) opens straight at the unlock choices: no second PIN. Admin: bar above the per-home-screen tabs (select, New, Rename,
   Make default, Delete), preset to ★; Status and Time limits use the same selection.
 - **Usage statistics (implemented, `statistics` in config.json, `src/stats.rs`, admin:
   Parental control → Usage):** off by default. `Recorder::update` every frame with "what is
@@ -585,7 +586,13 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
 - **Implemented (`programs` of each home screen, admin: Home screen & media → Programs, row
   "Programs"):** name, icon (one of ours, `ui::paint_program_icon`), command (absolute path
   or name in `PATH`), arguments (a list, one per line in the admin panel), optional start
-  folder. Ids unique across home screens. `player::program_command`: no shell, own process
+  folder. Ids unique across home screens. **Tile pictures** (programs and emulators,
+  optional `image`): uploaded in the admin panel (`POST /api/tile-image`, like wallpapers but
+  JPEG/PNG/WebP only, ≤ 10 MiB, magic bytes; `<32 hex>.<ext>` in
+  `$XDG_DATA_HOME/curator/images/`, never overwritten; preview `GET /api/tile-image/:file`;
+  unused ones older than a day are removed on save, `pruneTileImages`). The media center
+  loads them in a thread (`App::check_tile_images`, ≤ 512 px) and draws them whole above the
+  name; missing or unreadable: the icon. `player::program_command`: no shell, own process
   group, parent-death signal. Runs as `Screen::Playing` (`PlayKind::Program`), so it gets
   the player's handling: window in front, usage time, stopped at the time limit,
   statistics (`program`), back to the menu when it exits. The remote's return or home

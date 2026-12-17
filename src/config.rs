@@ -632,6 +632,20 @@ pub fn valid_wallpaper_name(name: &str) -> bool {
         && matches!(ext, "jpg" | "png" | "webp" | "avif")
 }
 
+/// `<32 hex digits>.<jpg|png|webp>`: a tile picture the admin interface stored (no paths).
+pub fn valid_tile_image_name(name: &str) -> bool {
+    valid_wallpaper_name(name) && !name.ends_with(".avif")
+}
+
+fn validate_tile_image(image: &Option<String>) -> Result<(), String> {
+    match image {
+        Some(name) if !valid_tile_image_name(name) => {
+            Err("image: not a stored picture's file name".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Values of `home.language`.
 pub const LANGUAGES: &[&str] = &["auto", "en", "de"];
 
@@ -782,6 +796,10 @@ pub struct EmulatorSettings {
     pub dos: DosOptions,
     #[serde(default)]
     pub snes: SnesOptions,
+    /// Our own picture for the tile instead of the icon (`valid_tile_image_name`, in
+    /// `store::tile_images_dir()`, uploaded in the admin panel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 /// A program in the "Programs" row (e.g. an emulator). Started exactly as registered: the
@@ -799,6 +817,9 @@ pub struct ProgramSettings {
     pub working_dir: Option<String>,
     #[serde(default)]
     pub icon: ProgramIcon,
+    /// Our own picture for the tile instead of the icon (see `EmulatorSettings::image`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 /// A folder shown in the "Folders" row. Always accessed read-only.
@@ -1289,7 +1310,7 @@ fn validate_program(p: &ProgramSettings) -> Result<(), String> {
     {
         return Err("working_dir: must be an absolute path".into());
     }
-    Ok(())
+    validate_tile_image(&p.image)
 }
 
 const SNES_ROM_EXTENSIONS: [&str; 5] = ["sfc", "smc", "swc", "fig", "zip"];
@@ -1301,6 +1322,7 @@ fn game_path_ok(path: &str) -> bool {
 
 fn validate_emulator(e: &EmulatorSettings) -> Result<(), String> {
     validate_id_and_name(&e.id, &e.name)?;
+    validate_tile_image(&e.image)?;
     let dos = &e.dos;
     if dos.drives.len() > MAX_DRIVES {
         return Err(format!("dos.drives: at most {MAX_DRIVES}"));
@@ -1563,6 +1585,27 @@ mod tests {
         assert!(!written.contains("extensions"));
         // Extensions alone no longer make a folder valid.
         assert!(parse(r#"{"version":1,"folders":[{"id":"a","name":"A","path":"/x","extensions":["pdf"]}]}"#).is_err());
+    }
+
+    #[test]
+    fn tile_images() {
+        let config = parse(
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,
+                "programs":[{"id":"p","name":"P","command":"x","image":"0123456789abcdef0123456789abcdef.webp"},
+                            {"id":"q","name":"Q","command":"x","image":null}],
+                "emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":"0123456789abcdef0123456789abcdef.jpg"}]}]}"#,
+        )
+        .unwrap();
+        let screen = &config.home_screens[0];
+        assert_eq!(
+            screen.programs[0].image.as_deref(),
+            Some("0123456789abcdef0123456789abcdef.webp")
+        );
+        assert_eq!(screen.programs[1].image, None);
+        assert!(screen.emulators[0].image.is_some());
+        // Without a picture the field isn't written.
+        let written = serde_json::to_string(&config).unwrap();
+        assert_eq!(written.matches(r#""image""#).count(), 2);
     }
 
     #[test]
@@ -1837,6 +1880,16 @@ mod tests {
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"dos","dos":{"drives":[{"letter":"C","path":"/g"}],"x":1}}]}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"dos","dos":[]}]}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":"../a.png"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"programs":[{"id":"p","name":"P","command":"x","image":"../a.png"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":"0123456789abcdef0123456789abcdef.avif"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"programs":[{"id":"p","name":"P","command":"x","image":"0123456789abcdef0123456789abcdef.avif"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":"0123456789abcdef0123456789abcdef.gif"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"programs":[{"id":"p","name":"P","command":"x","image":"0123456789abcdef0123456789abcdef.gif"}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":5}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"programs":[{"id":"p","name":"P","command":"x","image":5}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc"},"image":""}]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"programs":[{"id":"p","name":"P","command":"x","image":""}]}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.exe"}}]}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"a.sfc"}}]}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"emulators":[{"id":"e","name":"E","system":"snes","snes":{"rom":"/a.sfc","filter":"blur"}}]}]}"#,

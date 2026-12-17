@@ -231,6 +231,12 @@
             "integer_scale": { "type": "boolean", "default": false },
             "resume": { "type": "boolean", "default": true, "description": "Continue exactly where the game was left (a save state). Battery saves are always kept." }
           }
+        },
+        "image": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{32}\\.(jpg|png|webp)$",
+          "default": null,
+          "description": "Own picture for the tile instead of the icon: a file name (no path) in $XDG_DATA_HOME/curator/images/, uploaded in the admin panel. Omitted or null = the icon. A missing or unreadable file shows the icon."
         }
       }
     },
@@ -261,6 +267,12 @@
         "icon": {
           "enum": ["gamepad", "joystick", "computer", "handheld", "floppy", "app"],
           "default": "gamepad"
+        },
+        "image": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{32}\\.(jpg|png|webp)$",
+          "default": null,
+          "description": "Own picture for the tile instead of the icon: a file name (no path) in $XDG_DATA_HOME/curator/images/, uploaded in the admin panel. Omitted or null = the icon. A missing or unreadable file shows the icon."
         }
       }
     },

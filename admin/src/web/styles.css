@@ -822,6 +822,16 @@ select {
   margin: 0;
 }
 
+/* A program's / emulator's own tile picture: shown whole, like on the TV. */
+.wallpaper-preview.tile-image {
+  width: 120px;
+  aspect-ratio: 1;
+}
+
+.wallpaper-preview.tile-image img {
+  object-fit: contain;
+}
+
 /* ---------------------------------------------------------------- website logos */
 
 .logo-preview {
