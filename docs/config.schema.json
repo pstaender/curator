@@ -695,6 +695,43 @@
             }
           }
         },
+        "slideshow": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The picture viewer's slideshow (started from a picture's start options, a long press, or with Play/Pause in the viewer). Missing fields take their defaults.",
+          "properties": {
+            "interval_secs": {
+              "type": "integer",
+              "default": 0,
+              "anyOf": [
+                { "const": 0 },
+                { "minimum": 2, "maximum": 600 }
+              ],
+              "description": "Next picture every this many seconds; 0 = only when the remote (or a click) says so."
+            },
+            "endless": {
+              "type": "boolean",
+              "default": false,
+              "description": "After the last picture comes the first again, and before the first the last."
+            },
+            "shuffle": {
+              "type": "boolean",
+              "default": false,
+              "description": "Random order (the chosen picture first)."
+            },
+            "transition": {
+              "type": "string",
+              "enum": ["none", "fade", "slide"],
+              "default": "none",
+              "description": "Between pictures: none, fade (cross-fade) or slide (the new picture pushes the old one out vertically)."
+            },
+            "ken_burns": {
+              "type": "boolean",
+              "default": false,
+              "description": "Slow zoom and pan over each picture (Ken Burns effect)."
+            }
+          }
+        },
         "tv": {
           "type": "array",
           "maxItems": 200,

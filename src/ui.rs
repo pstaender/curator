@@ -160,6 +160,10 @@ enum Screen {
     },
     /// Searching the folders' file and folder names (`search.rs`).
     Search(Box<SearchView>),
+    /// The starred files (`favorites.rs`), from the "Favorites" tile.
+    Favorites(Box<FavoritesView>),
+    /// A music file's or picture's start options (long press): favorite, slideshow.
+    FileMenu(Box<FileMenu>),
 }
 
 /// The round buttons at the top right of the home screen ("up" from the top row).
@@ -222,8 +226,29 @@ struct Browse {
     /// Index into `entries`, then `recent`.
     selected: usize,
     error: Option<String>,
-    /// Opened from the search: back returns there.
-    search: Option<Box<SearchView>>,
+    /// Opened from the search or the favorites: back returns there.
+    origin: Option<Origin>,
+    /// Starred files of this folder (subfolders, name), for the ★ on their rows.
+    starred: std::collections::HashSet<(Vec<String>, String)>,
+}
+
+/// Where a folder page was opened from (instead of the home screen).
+#[derive(Clone)]
+enum Origin {
+    Search(Box<SearchView>),
+    Favorites(Box<FavoritesView>),
+}
+
+impl Origin {
+    fn screen(self) -> Screen {
+        match self {
+            Origin::Search(view) => Screen::Search(view),
+            Origin::Favorites(mut view) => {
+                view.items = None; // read again: something may have been (un)starred
+                Screen::Favorites(view)
+            }
+        }
+    }
 }
 
 /// A recently played file, checked again when the folder page opens.
@@ -256,8 +281,10 @@ struct WallpaperState {
 /// What a long press is on (see `long_press`).
 #[derive(Clone, PartialEq)]
 enum HoldTarget {
-    /// The selected entry of the folder browser (a video).
+    /// The selected entry of the folder browser (a file).
     Entry(usize),
+    /// A row of the favorites screen.
+    Favorite(usize),
     /// A tile of the home screen (row, column; an emulator game).
     Tile(usize, usize),
 }
@@ -297,6 +324,8 @@ enum VideoItem {
     /// Allow it to the end (PIN), then lock.
     WatchToEnd,
     Reading,
+    /// Star / unstar it.
+    Favorite,
     Back,
 }
 
@@ -324,6 +353,7 @@ fn video_items(position: Option<f64>, tracks: Option<&TrackChoice>) -> Vec<Video
             }
         }
     }
+    items.push(VideoItem::Favorite);
     items.push(VideoItem::Back);
     items
 }
@@ -418,9 +448,124 @@ impl Browse {
             recent,
             selected,
             error,
-            search: None,
+            origin: None,
+            starred: starred_in(&folder.id),
         }
     }
+
+    fn is_starred(&self, sub: &[String], name: &str) -> bool {
+        self.starred.contains(&(sub.to_vec(), name.to_owned()))
+    }
+
+    /// Star or unstar a file of this folder page (`sub`: its folder); returns whether it is
+    /// starred now.
+    fn toggle_star(&mut self, sub: &[String], entry: &Entry) -> bool {
+        let Some(kind) = crate::favorites::Kind::of(entry.kind) else {
+            return false;
+        };
+        let starred = crate::favorites::toggle(&self.folder_id, sub, &entry.name, kind);
+        self.starred = starred_in(&self.folder_id);
+        starred
+    }
+}
+
+/// The favorites screen: filters (kind, folder) and the starred files, last opened first.
+#[derive(Clone)]
+struct FavoritesView {
+    kind: Option<crate::favorites::Kind>,
+    /// A folder id.
+    folder: Option<String>,
+    focus: FavoritesFocus,
+    /// First row shown (scrolling).
+    first: usize,
+    /// The list for the filters, checked like the folder browser's (`None`: read again).
+    items: Option<Vec<FavoriteRow>>,
+    /// The folders that have favorites (id, name), for the folder filter.
+    folders: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct FavoriteRow {
+    item: crate::favorites::Item,
+    entry: Entry,
+    folder_name: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FavoritesFocus {
+    Kind,
+    Folder,
+    Item(usize),
+}
+
+impl FavoritesView {
+    fn new() -> Self {
+        Self {
+            kind: None,
+            folder: None,
+            focus: FavoritesFocus::Item(0),
+            first: 0,
+            items: None,
+            folders: Vec::new(),
+        }
+    }
+}
+
+/// The kind filter's values, in the order OK steps through them.
+const FAVORITE_KINDS: [Option<crate::favorites::Kind>; 4] = [
+    None,
+    Some(crate::favorites::Kind::Video),
+    Some(crate::favorites::Kind::Audio),
+    Some(crate::favorites::Kind::Image),
+];
+
+/// A music file's or picture's start options (`Screen::FileMenu`).
+struct FileMenu {
+    back: Browse,
+    entry: Entry,
+    selected: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileItem {
+    Open,
+    Slideshow,
+    Favorite,
+    Back,
+}
+
+fn file_items(kind: EntryKind) -> Vec<FileItem> {
+    match kind {
+        EntryKind::Image => vec![
+            FileItem::Open,
+            FileItem::Slideshow,
+            FileItem::Favorite,
+            FileItem::Back,
+        ],
+        _ => vec![FileItem::Open, FileItem::Favorite, FileItem::Back],
+    }
+}
+
+/// "Add to favorites" / "Remove from favorites".
+fn favorite_item(starred: bool) -> MenuItem {
+    if starred {
+        MenuItem::new(tr!("Remove from favorites"), tr!("Starred ★"))
+    } else {
+        MenuItem::new(
+            tr!("Add to favorites"),
+            tr!("Shows it under Favorites on the home screen"),
+        )
+    }
+}
+
+/// The starred files of a configured folder.
+fn starred_in(folder_id: &str) -> std::collections::HashSet<(Vec<String>, String)> {
+    crate::favorites::Favorites::load()
+        .items
+        .into_iter()
+        .filter(|i| i.folder == folder_id)
+        .map(|i| (i.sub, i.name))
+        .collect()
 }
 
 /// The search screen: what is typed, the on-screen keyboard (for remotes and gamepads; a
@@ -518,13 +663,161 @@ struct PictureView {
     back: Browse,
     /// The folder's pictures.
     files: Vec<Entry>,
+    /// The order they are shown in (indexes into `files`; shuffled in a random slideshow).
+    order: Vec<usize>,
+    /// Position in `order` of the picture wanted on screen.
+    pos: usize,
+    /// While a slideshow runs: its settings and whether its timer is paused.
+    slideshow: Option<(crate::config::SlideshowSettings, bool)>,
+    /// On screen, and the one before it (during a transition).
+    current: Option<ShownPicture>,
+    previous: Option<ShownPicture>,
+    /// The slideshow's next picture, loaded ahead.
+    ahead: Option<(usize, egui::TextureHandle)>,
+    /// Being loaded (indexes into `files`).
+    loading: Vec<usize>,
+    /// The wanted picture can't be shown (since then).
+    error: Option<(usize, String, Instant)>,
+    /// The last step went forward (the vertical slide comes from below) or back.
+    forward: bool,
+    /// The caption shows until then in a slideshow (always in the plain viewer).
+    caption_until: Instant,
+}
+
+struct ShownPicture {
+    /// Index into `files`.
     index: usize,
-    texture: Option<egui::TextureHandle>,
-    /// Index of the picture in `texture`.
-    shown: Option<usize>,
-    /// Index of the picture being loaded.
-    requested: Option<usize>,
-    error: Option<String>,
+    texture: egui::TextureHandle,
+    since: Instant,
+}
+
+impl PictureView {
+    fn new(back: Browse, files: Vec<Entry>, index: usize) -> Self {
+        let order = (0..files.len()).collect();
+        Self {
+            back,
+            files,
+            order,
+            pos: index,
+            slideshow: None,
+            current: None,
+            previous: None,
+            ahead: None,
+            loading: Vec::new(),
+            error: None,
+            forward: true,
+            caption_until: Instant::now(),
+        }
+    }
+
+    /// The picture wanted on screen (index into `files`).
+    fn wanted(&self) -> usize {
+        self.order.get(self.pos).copied().unwrap_or(0)
+    }
+
+    /// Start a slideshow from the wanted picture, or go back to the plain viewer.
+    fn set_slideshow(&mut self, settings: Option<crate::config::SlideshowSettings>) {
+        let wanted = self.wanted();
+        match settings {
+            Some(settings) => {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| d.as_nanos() as u64);
+                self.order =
+                    crate::slideshow::order(self.files.len(), wanted, settings.shuffle, seed);
+                self.pos = self.order.iter().position(|&i| i == wanted).unwrap_or(0);
+                self.slideshow = Some((settings, false));
+            }
+            None => {
+                self.order = (0..self.files.len()).collect();
+                self.pos = wanted;
+                self.slideshow = None;
+            }
+        }
+        self.ahead = None;
+        self.caption_until = Instant::now() + Duration::from_secs(3);
+    }
+
+    /// The slideshow's timer is running (keeps the screensaver away).
+    fn running(&self) -> bool {
+        self.slideshow
+            .as_ref()
+            .is_some_and(|(s, paused)| s.interval_secs > 0 && !paused)
+    }
+
+    /// One picture on or back; `false` at the end (or start) without "endless".
+    fn step(&mut self, forward: bool) -> bool {
+        let endless = self.slideshow.as_ref().is_some_and(|(s, _)| s.endless);
+        match crate::slideshow::step(self.pos, self.order.len(), forward, endless) {
+            Some(pos) if pos != self.pos => {
+                self.pos = pos;
+                self.forward = forward;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The slideshow's next picture (to load ahead).
+    fn next_up(&self) -> Option<usize> {
+        let (settings, _) = self.slideshow.as_ref()?;
+        let pos = crate::slideshow::step(self.pos, self.order.len(), true, settings.endless)?;
+        Some(self.order[pos]).filter(|&i| i != self.wanted())
+    }
+
+    fn transition(&self) -> crate::config::SlideTransition {
+        self.slideshow
+            .as_ref()
+            .map_or(crate::config::SlideTransition::None, |(s, _)| s.transition)
+    }
+
+    /// Put a loaded picture on screen (the one there becomes `previous`).
+    fn show(&mut self, index: usize, texture: egui::TextureHandle) {
+        let now = Instant::now();
+        let instant = self.transition() == crate::config::SlideTransition::None;
+        self.previous = if instant { None } else { self.current.take() };
+        self.current = Some(ShownPicture {
+            index,
+            texture,
+            since: now,
+        });
+        self.error = None;
+    }
+
+    /// A picture arrived from the loading thread.
+    fn receive(
+        &mut self,
+        ctx: &egui::Context,
+        path: &std::path::Path,
+        result: Result<Picture, String>,
+    ) {
+        let Some(index) = self.files.iter().position(|e| e.path == path) else {
+            return;
+        };
+        self.loading.retain(|&i| i != index);
+        let wanted = index == self.wanted();
+        if !wanted && Some(index) != self.next_up() {
+            return; // stepped on meanwhile
+        }
+        match result {
+            Ok(pic) => {
+                let image =
+                    egui::ColorImage::from_rgba_unmultiplied([pic.width, pic.height], &pic.rgba);
+                let texture = ctx.load_texture("picture", image, egui::TextureOptions::LINEAR);
+                if wanted {
+                    self.show(index, texture);
+                } else {
+                    self.ahead = Some((index, texture));
+                }
+            }
+            Err(e) => {
+                log::warn!("cannot show {}: {e}", path.display());
+                if wanted {
+                    self.error = Some((index, e, Instant::now()));
+                }
+            }
+        }
+    }
 }
 
 struct MusicView {
@@ -827,6 +1120,9 @@ pub struct App {
     web_helper: Option<PathBuf>,
     /// Whether each folder (by id) can be read; refreshed every few seconds.
     folder_ok: HashMap<String, bool>,
+    /// The home screen's folder ids and how many favorites they have (`None`: count again,
+    /// e.g. after starring something).
+    favorites_tile: Option<(Vec<String>, usize)>,
     folder_checked: Option<Instant>,
     /// Since when the remote's home button is held; `home_done` once it went home (until
     /// the button is released).
@@ -964,6 +1260,7 @@ impl App {
             rows_scroll_y: 0.0,
             web_helper: find_web_helper(),
             folder_ok: HashMap::new(),
+            favorites_tile: None,
             folder_checked: None,
             home_since: None,
             home_done: false,
@@ -1705,7 +2002,8 @@ impl App {
             || matches!(&self.screen, Screen::Blocks(v)
                 if matches!(v.state, crate::blocks::BlocksState::Playing(_)))
             || matches!(&self.screen, Screen::Dodger(v)
-                if matches!(v.state, crate::dodger::DodgerState::Playing(_)));
+                if matches!(v.state, crate::dodger::DodgerState::Playing(_)))
+            || matches!(&self.screen, Screen::Picture(v) if v.running());
         if activity || blocked {
             self.last_activity = Instant::now();
             if self.saver.is_some() {
@@ -2347,30 +2645,8 @@ impl App {
             }
         }
         while let Ok((path, result)) = self.picture_rx.try_recv() {
-            if let Screen::Picture(view) = &mut self.screen
-                && let Some(index) = view.files.iter().position(|e| e.path == path)
-                && view.requested == Some(index)
-            {
-                match result {
-                    Ok(pic) => {
-                        let image = egui::ColorImage::from_rgba_unmultiplied(
-                            [pic.width, pic.height],
-                            &pic.rgba,
-                        );
-                        view.texture = Some(self.ctx.load_texture(
-                            "picture",
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ));
-                        view.shown = Some(index);
-                        view.error = None;
-                    }
-                    Err(e) => {
-                        log::warn!("cannot show {}: {e}", path.display());
-                        view.error = Some(e);
-                        view.shown = None;
-                    }
-                }
+            if let Screen::Picture(view) = &mut self.screen {
+                view.receive(&self.ctx, &path, result);
             }
         }
         while let Ok(result) = self.eject_rx.try_recv() {
@@ -3199,15 +3475,10 @@ impl App {
             .unwrap_or(0);
         self.screen = match entry.kind {
             EntryKind::Folder => Screen::Browse(browse),
-            EntryKind::Image => Screen::Picture(PictureView {
-                back: browse,
-                files: same_kind,
-                index,
-                texture: None,
-                shown: None,
-                requested: None,
-                error: None,
-            }),
+            EntryKind::Image => {
+                crate::favorites::opened(&browse.folder_id, &browse.sub, &entry.name);
+                Screen::Picture(PictureView::new(browse, same_kind, index))
+            }
             EntryKind::Audio => {
                 let paths: Vec<PathBuf> = same_kind.iter().map(|e| e.path.clone()).collect();
                 let root = self
@@ -3255,6 +3526,95 @@ impl App {
 
     /// Long press on a video: its start options, with subtitles and audio tracks (read by
     /// mpv in a thread meanwhile).
+    fn entry_options(&mut self, browse: Browse, entry: Entry) {
+        self.screen = match entry.kind {
+            EntryKind::Video => return self.video_options(browse, entry),
+            EntryKind::Folder => Screen::Browse(browse),
+            EntryKind::Audio | EntryKind::Image => Screen::FileMenu(Box::new(FileMenu {
+                back: browse,
+                entry,
+                selected: 0,
+            })),
+        };
+    }
+
+    fn file_menu_screen(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        s: f32,
+        keys: &Keys,
+    ) {
+        let Screen::FileMenu(mut menu) = std::mem::replace(&mut self.screen, Screen::Home) else {
+            return;
+        };
+        let items = file_items(menu.entry.kind);
+        let last = items.len() - 1;
+        if keys.prev() {
+            menu.selected = menu.selected.saturating_sub(1);
+        }
+        if keys.next() {
+            menu.selected = (menu.selected + 1).min(last);
+        }
+        menu.selected = menu.selected.min(last);
+        let starred = menu.back.is_starred(&menu.back.sub, &menu.entry.name);
+        let image = menu.entry.kind == EntryKind::Image;
+        let menu_items: Vec<MenuItem> = items
+            .iter()
+            .map(|item| match item {
+                FileItem::Open if image => MenuItem::new(tr!("Show picture"), ""),
+                FileItem::Open => MenuItem::new(tr!("Play"), ""),
+                FileItem::Slideshow => MenuItem::new(
+                    tr!("Slideshow from here"),
+                    tr!("The pictures of this folder one after the other"),
+                ),
+                FileItem::Favorite => favorite_item(starred),
+                FileItem::Back => MenuItem::new(tr!("Back"), ""),
+            })
+            .collect();
+        let title = menu.entry.name.clone();
+        let clicked = paint_menu(
+            ui,
+            painter,
+            screen_rect,
+            s,
+            &title,
+            &menu_items,
+            menu.selected,
+        )
+        .filter(|_| !self.just_opened());
+        let chosen = clicked
+            .or(keys.enter.then_some(menu.selected))
+            .map(|i| items[i]);
+        if keys.back {
+            self.screen = Screen::Browse(menu.back);
+            return;
+        }
+        match chosen {
+            Some(FileItem::Open) => {
+                let FileMenu { back, entry, .. } = *menu;
+                self.open_file(back, entry);
+            }
+            Some(FileItem::Slideshow) => {
+                let FileMenu { back, entry, .. } = *menu;
+                self.open_file(back, entry);
+                let settings = self.config().0.slideshow;
+                if let Screen::Picture(view) = &mut self.screen {
+                    view.set_slideshow(Some(settings));
+                }
+            }
+            Some(FileItem::Favorite) => {
+                let sub = menu.back.sub.clone();
+                menu.back.toggle_star(&sub, &menu.entry);
+                self.favorites_tile = None;
+                self.screen = Screen::FileMenu(menu);
+            }
+            Some(FileItem::Back) => self.screen = Screen::Browse(menu.back),
+            None => self.screen = Screen::FileMenu(menu),
+        }
+    }
+
     fn video_options(&mut self, browse: Browse, entry: Entry) {
         let (config, _) = self.config();
         let (tx, rx) = mpsc::channel();
@@ -3699,6 +4059,7 @@ impl App {
         self.screen = match cmd.spawn() {
             Ok(child) => {
                 resume::spawn_monitor(socket.clone(), resume::file_key(&entry.path));
+                crate::favorites::opened(&browse.folder_id, &browse.sub, &entry.name);
                 if remembers_files(&config, &browse.folder_id) {
                     recent::record(
                         &browse.folder_id,
@@ -4066,6 +4427,8 @@ impl eframe::App for App {
             Screen::Radio(_) => self.radio_screen(ui, &painter, screen_rect, s, &keys),
             Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Search(_) => self.search_screen(ui, &painter, screen_rect, s, &keys),
+            Screen::Favorites(_) => self.favorites_screen(ui, &painter, screen_rect, s, &keys),
+            Screen::FileMenu(_) => self.file_menu_screen(ui, &painter, screen_rect, s, &keys),
             Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Bricks(_) => self.bricks_screen(ui, &painter, screen_rect, s, &keys, nav),
             Screen::Blocks(_) => self.blocks_screen(ui, &painter, screen_rect, s, &keys, nav),
@@ -4122,9 +4485,24 @@ impl App {
         if !programs.is_empty() {
             rows.push(RowKind::Programs);
         }
+        // The "Favorites" tile: first in the folders row, once something is starred.
+        let folder_ids: Vec<String> = folders.iter().map(|f| f.id.clone()).collect();
+        if self
+            .favorites_tile
+            .as_ref()
+            .is_none_or(|(ids, _)| *ids != folder_ids)
+        {
+            let ids: Vec<&str> = folder_ids.iter().map(String::as_str).collect();
+            let count = crate::favorites::Favorites::load()
+                .list(&ids, &crate::favorites::Filter::default())
+                .len();
+            self.favorites_tile = Some((folder_ids, count));
+        }
+        let favorites_count = self.favorites_tile.as_ref().map_or(0, |(_, n)| *n);
+        let fav = usize::from(favorites_count > 0);
         let row_len = |kind: RowKind| match kind {
             RowKind::Discs => 1,
-            RowKind::Folders => folders.len(),
+            RowKind::Folders => fav + folders.len(),
             RowKind::Websites => websites.len(),
             RowKind::Games => games.len(),
             RowKind::Programs => programs.len(),
@@ -4273,8 +4651,15 @@ impl App {
                 );
                 match kind {
                     RowKind::Discs => paint_bluray_tile(painter, rect, s, &tile, focus),
+                    RowKind::Folders if i < fav => paint_favorites_tile(
+                        painter,
+                        rect,
+                        s,
+                        &tr!("{n} starred", n = favorites_count),
+                        focus,
+                    ),
                     RowKind::Folders => {
-                        let folder = &folders[i];
+                        let folder = &folders[i - fav];
                         let available = self.folder_ok.get(&folder.id).copied().unwrap_or(false);
                         let subtitle = if available {
                             folder_kinds(folder)
@@ -4511,8 +4896,11 @@ impl App {
                         resume: tile.disc_id.as_deref().and_then(resume::load),
                     };
                 }
+                Some(RowKind::Folders) if col < fav => {
+                    self.screen = Screen::Favorites(Box::new(FavoritesView::new()));
+                }
                 Some(RowKind::Folders) => {
-                    if let Some(folder) = folders.get(col)
+                    if let Some(folder) = folders.get(col - fav)
                         && self.folder_ok.get(&folder.id).copied().unwrap_or(false)
                     {
                         self.screen = Screen::Browse(Browse::open(folder, Vec::new(), None));
@@ -4606,6 +4994,8 @@ impl App {
             | Screen::Blocks(_)
             | Screen::Dodger(_)
             | Screen::Search(_)
+            | Screen::Favorites(_)
+            | Screen::FileMenu(_)
             | Screen::VideoChoose(_) => {}
             Screen::EmulatorChoose {
                 emulator,
@@ -4973,17 +5363,18 @@ impl App {
             );
         }
 
-        // Videos have start options (long press): they open on release.
-        let is_video = |b: &Browse, i: usize| {
+        // Files have start options (long press: favorites, a video's tracks, a slideshow):
+        // they open on release.
+        let has_options = |b: &Browse, i: usize| {
             let entry = b
                 .entries
                 .get(i)
                 .or_else(|| b.recent.get(i.checked_sub(n)?).map(|r| &r.entry));
-            entry.is_some_and(|e| e.kind == EntryKind::Video)
+            entry.is_some_and(|e| e.kind != EntryKind::Folder)
         };
-        let mut activate = keys.enter && !is_video(&b, b.selected);
+        let mut activate = keys.enter && !has_options(&b, b.selected);
         let mut long = false;
-        if keys.enter && is_video(&b, b.selected) {
+        if keys.enter && has_options(&b, b.selected) {
             self.start_hold(HoldTarget::Entry(b.selected));
         }
         let mut selected_rect = None;
@@ -5026,7 +5417,7 @@ impl App {
             .min(rows.len().saturating_sub(visible));
         for (r, row) in rows.iter().enumerate().skip(first).take(visible) {
             let y = top + (r - first) as f32 * row_h;
-            let (i, entry, label) = match row {
+            let (i, entry, label, starred) = match row {
                 Row::Heading => {
                     painter.text(
                         Pos2::new(
@@ -5040,12 +5431,17 @@ impl App {
                     );
                     continue;
                 }
-                Row::Entry(i) => (*i, &b.entries[*i], b.entries[*i].name.clone()),
+                Row::Entry(i) => {
+                    let entry = &b.entries[*i];
+                    let starred = b.is_starred(&b.sub, &entry.name);
+                    (*i, entry, entry.name.clone(), starred)
+                }
                 Row::Recent(j) => {
                     let item = &b.recent[*j];
                     let mut parts: Vec<&str> = item.sub.iter().map(String::as_str).collect();
                     parts.push(&item.entry.name);
-                    (n + j, &item.entry, parts.join("  ›  "))
+                    let starred = b.is_starred(&item.sub, &item.entry.name);
+                    (n + j, &item.entry, parts.join("  ›  "), starred)
                 }
             };
             let rect = Rect::from_min_size(
@@ -5077,6 +5473,14 @@ impl App {
                 FontId::proportional(30.0 * s),
                 theme::on(selected),
             );
+            if starred {
+                paint_star(
+                    painter,
+                    Pos2::new(rect.max.x - 45.0 * s, rect.center().y),
+                    16.0 * s,
+                    theme::on(selected),
+                );
+            }
             if entry.kind == EntryKind::Folder {
                 painter.text(
                     Pos2::new(rect.max.x - 30.0 * s, rect.center().y),
@@ -5095,7 +5499,7 @@ impl App {
             }
             let id = ui.make_persistent_id(("entry", i));
             let response = ui.interact(rect, id, Sense::click());
-            if entry.kind == EntryKind::Video {
+            if entry.kind != EntryKind::Folder {
                 if !self.just_opened()
                     && response.contains_pointer()
                     && ui.ctx().input(|i| i.pointer.primary_pressed())
@@ -5125,15 +5529,15 @@ impl App {
         painter.text(
             Pos2::new(screen_rect.min.x + margin, screen_rect.max.y - 50.0 * s),
             Align2::LEFT_CENTER,
-            tr!("Enter: open     Hold Enter on a video: options     Esc / Backspace: back"),
+            tr!("Enter: open     Hold Enter on a file: options, ★ favorite     Esc / Backspace: back"),
             FontId::proportional(22.0 * s),
             theme::text_dim(),
         );
 
         if go_back {
             self.hold = None; // a press in this folder must not open something in the next
-            if let Some(search) = b.search.take() {
-                self.screen = Screen::Search(search);
+            if let Some(origin) = b.origin.take() {
+                self.screen = origin.screen();
                 return;
             }
             match b.sub.pop() {
@@ -5146,7 +5550,7 @@ impl App {
             // Open it from its own folder, so "back" and next/previous track work there.
             let item = item.clone();
             let mut target = Browse::open(folder, item.sub, Some(&item.entry.name));
-            target.search = b.search.take();
+            target.origin = b.origin.take();
             let entry = target
                 .entries
                 .iter()
@@ -5154,7 +5558,7 @@ impl App {
                 .cloned()
                 .unwrap_or(item.entry);
             if long {
-                self.video_options(target, entry);
+                self.entry_options(target, entry);
             } else {
                 self.open_file(target, entry);
             }
@@ -5163,11 +5567,11 @@ impl App {
             if entry.kind == EntryKind::Folder {
                 let mut sub = b.sub.clone();
                 sub.push(entry.name);
-                let search = b.search.take();
+                let origin = b.origin.take();
                 b = Browse::open(folder, sub, None);
-                b.search = search;
+                b.origin = origin;
             } else if long {
-                self.video_options(b, entry);
+                self.entry_options(b, entry);
                 return;
             } else {
                 self.open_file(b, entry);
@@ -5187,11 +5591,17 @@ impl App {
         s: f32,
         keys: &Keys,
     ) {
+        use crate::config::SlideTransition;
         let Screen::Picture(mut view) = std::mem::replace(&mut self.screen, Screen::Home) else {
             return;
         };
         painter.rect_filled(screen_rect, 0.0, Color32::BLACK);
-        let n = view.files.len();
+        let n = view.order.len();
+        if n == 0 {
+            self.screen = Screen::Browse(view.back);
+            return;
+        }
+        let now = Instant::now();
 
         // Mouse: click on the left/right half = previous/next.
         let click = ui
@@ -5214,54 +5624,205 @@ impl App {
             || keys.enter
             || click.is_some_and(|p| p.x >= screen_rect.center().x);
         if keys.back || back_response.clicked() {
-            let path = view.files[view.index].path.clone();
+            let path = view.files[view.wanted()].path.clone();
             self.screen = Screen::Browse(select(view.back, &path));
             return;
         }
-        if prev && view.index > 0 {
-            view.index -= 1;
+
+        // Play/Pause: start the slideshow, pause / go on (with a timer) or end it (by hand).
+        let play_pause = keys.media(MediaCommand::PlayPause);
+        let play = keys.media(MediaCommand::Play);
+        let pause = keys.media(MediaCommand::Pause);
+        let stop = keys.media(MediaCommand::Stop);
+        if play_pause || play || pause || stop || prev || next {
+            view.caption_until = now + Duration::from_secs(3);
         }
-        if next && view.index + 1 < n {
-            view.index += 1;
+        let timed = view
+            .slideshow
+            .as_ref()
+            .map(|(settings, paused)| (settings.interval_secs > 0, *paused));
+        match timed {
+            None if play_pause || play => view.set_slideshow(Some(self.config().0.slideshow)),
+            Some(_) if stop => view.set_slideshow(None),
+            Some((true, paused)) if play_pause || (play && paused) || (pause && !paused) => {
+                if let Some((_, p)) = &mut view.slideshow {
+                    *p = !paused;
+                }
+                // Going on: the current picture counts from now.
+                if let Some(c) = view.current.as_mut().filter(|_| paused) {
+                    c.since = now;
+                }
+            }
+            Some((false, _)) if play_pause => view.set_slideshow(None),
+            _ => {}
+        }
+        if prev {
+            view.step(false);
+        }
+        if next {
+            view.step(true);
         }
 
-        // Load the current picture in the background, scaled to the screen.
-        if view.requested != Some(view.index) {
-            view.requested = Some(view.index);
-            let ppp = ui.ctx().pixels_per_point();
-            let (w, h) = (
-                (screen_rect.width() * ppp) as u32,
-                (screen_rect.height() * ppp) as u32,
-            );
+        // The timer: the next picture when this one was shown long enough (also past one
+        // that can't be shown). Without "endless" it stops at the last one.
+        let wanted = view.wanted();
+        if let Some((settings, false)) = view.slideshow.clone()
+            && settings.interval_secs > 0
+        {
+            let shown_for = match (&view.current, &view.error) {
+                (_, Some((i, _, since))) if *i == wanted => Some(now - *since),
+                (Some(c), _) if c.index == wanted => Some(now - c.since),
+                _ => None,
+            };
+            if let Some(shown_for) = shown_for {
+                if crate::slideshow::due(shown_for, settings.interval_secs, settings.transition) {
+                    if !view.step(true) {
+                        view.slideshow = Some((settings, true)); // the end: paused there
+                    }
+                } else {
+                    let total = Duration::from_secs(u64::from(settings.interval_secs))
+                        + crate::slideshow::transition_time(settings.transition);
+                    ui.ctx()
+                        .request_repaint_after(total.saturating_sub(shown_for));
+                }
+            }
+        }
+
+        // Load the wanted picture in the background (or take the one loaded ahead), and in
+        // a slideshow the next one ahead. Bigger for the Ken Burns zoom.
+        let ken_burns = view
+            .slideshow
+            .as_ref()
+            .is_some_and(|(settings, _)| settings.ken_burns);
+        let ppp = ui.ctx().pixels_per_point();
+        let enlarge = if ken_burns {
+            crate::slideshow::KEN_BURNS_ZOOM
+        } else {
+            1.0
+        };
+        let (w, h) = (
+            (screen_rect.width() * ppp * enlarge) as u32,
+            (screen_rect.height() * ppp * enlarge) as u32,
+        );
+        let request = |view: &mut PictureView, index: usize| {
+            if view.loading.contains(&index) {
+                return;
+            }
+            view.loading.push(index);
             let (tx, ctx, path) = (
                 self.picture_tx.clone(),
                 ui.ctx().clone(),
-                view.files[view.index].path.clone(),
+                view.files[index].path.clone(),
             );
             std::thread::spawn(move || {
                 let result = pictures::load(&path, w, h);
                 let _ = tx.send((path, result));
                 ctx.request_repaint();
             });
+        };
+        let wanted = view.wanted();
+        let on_screen = view.current.as_ref().is_some_and(|c| c.index == wanted);
+        let failed = view.error.as_ref().is_some_and(|e| e.0 == wanted);
+        if !on_screen && !failed {
+            match view.ahead.take() {
+                Some((index, texture)) if index == wanted => view.show(index, texture),
+                ahead => {
+                    view.ahead = ahead;
+                    request(&mut view, wanted);
+                }
+            }
+        }
+        if view.current.as_ref().is_some_and(|c| c.index == wanted)
+            && let Some(next) = view.next_up()
+            && view.ahead.as_ref().is_none_or(|(i, _)| *i != next)
+        {
+            request(&mut view, next);
         }
 
-        if let Some(texture) = &view.texture {
-            let size = texture.size_vec2();
+        // Draw: the transition from the previous picture, the Ken Burns movement.
+        let transition = view.transition();
+        let interval = view
+            .slideshow
+            .as_ref()
+            .map_or(0, |(settings, _)| settings.interval_secs);
+        let ken_time = crate::slideshow::ken_burns_time(interval, transition).as_secs_f32();
+        let mut animating = false;
+        // Returns whether it is still moving.
+        let draw = |shown: &ShownPicture, tint: Color32, offset: Vec2| -> bool {
+            let size = shown.texture.size_vec2();
             let scale = (screen_rect.width() / size.x).min(screen_rect.height() / size.y);
-            let rect = Rect::from_center_size(screen_rect.center(), size * scale);
-            let tint = if view.shown == Some(view.index) {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(90) // the next picture is still loading
-            };
+            let mut rect = Rect::from_center_size(screen_rect.center(), size * scale);
+            let mut moving = false;
+            if ken_burns {
+                let t = (now - shown.since).as_secs_f32() / ken_time;
+                moving = t < 1.0;
+                let (zoom, [dx, dy]) = crate::slideshow::ken_burns(shown.index, t);
+                let half = rect.size() / 2.0;
+                rect = Rect::from_center_size(
+                    rect.center() + Vec2::new(dx * half.x, dy * half.y),
+                    rect.size() * zoom,
+                );
+            }
             painter.image(
-                texture.id(),
-                rect,
+                shown.texture.id(),
+                rect.translate(offset),
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 tint,
             );
+            moving
+        };
+        let progress = view.current.as_ref().map_or(1.0, |c| {
+            crate::slideshow::progress(now - c.since, transition)
+        });
+        if progress >= 1.0 {
+            view.previous = None;
         }
-        if let Some(error) = &view.error {
+        let loading_next = !view.current.as_ref().is_some_and(|c| c.index == wanted)
+            && !view.error.as_ref().is_some_and(|e| e.0 == wanted);
+        let height = screen_rect.height();
+        let dir = if view.forward { 1.0 } else { -1.0 };
+        if let Some(previous) = &view.previous {
+            animating = true;
+            match transition {
+                SlideTransition::Fade => {
+                    draw(
+                        previous,
+                        Color32::WHITE.gamma_multiply(1.0 - progress),
+                        Vec2::ZERO,
+                    );
+                }
+                SlideTransition::Slide => {
+                    draw(
+                        previous,
+                        Color32::WHITE,
+                        Vec2::new(0.0, -progress * height * dir),
+                    );
+                }
+                SlideTransition::None => {}
+            }
+        }
+        let failed = view.error.as_ref().is_some_and(|e| e.0 == wanted);
+        if let Some(current) = view.current.as_ref().filter(|_| !failed) {
+            let (tint, offset) = if loading_next {
+                (Color32::from_gray(90), Vec2::ZERO) // the next picture is still loading
+            } else if view.previous.is_some() {
+                match transition {
+                    SlideTransition::Fade => (Color32::WHITE.gamma_multiply(progress), Vec2::ZERO),
+                    SlideTransition::Slide => (
+                        Color32::WHITE,
+                        Vec2::new(0.0, (1.0 - progress) * height * dir),
+                    ),
+                    SlideTransition::None => (Color32::WHITE, Vec2::ZERO),
+                }
+            } else {
+                (Color32::WHITE, Vec2::ZERO)
+            };
+            animating |= draw(current, tint, offset);
+        }
+        if animating {
+            ui.ctx().request_repaint();
+        }
+        if let Some((_, error, _)) = view.error.as_ref().filter(|e| e.0 == wanted) {
             paint_overlay(
                 painter,
                 screen_rect,
@@ -5269,7 +5830,7 @@ impl App {
                 tr!("This picture can't be shown"),
                 &elide(error, 90),
             );
-        } else if view.shown != Some(view.index) {
+        } else if loading_next && view.current.is_none() {
             painter.text(
                 screen_rect.center(),
                 Align2::CENTER_CENTER,
@@ -5279,36 +5840,63 @@ impl App {
             );
         }
 
-        // Caption
-        let band = Rect::from_min_max(
-            Pos2::new(screen_rect.min.x, screen_rect.max.y - 70.0 * s),
-            screen_rect.max,
-        );
-        painter.rect_filled(band, 0.0, Color32::from_black_alpha(150));
-        painter.text(
-            Pos2::new(band.min.x + 40.0 * s, band.center().y),
-            Align2::LEFT_CENTER,
-            fit_text(
-                painter,
-                &view.files[view.index].name,
-                &FontId::proportional(24.0 * s),
-                band.width() * 0.6,
-            ),
-            FontId::proportional(24.0 * s),
-            theme::text(),
-        );
-        painter.text(
-            Pos2::new(band.max.x - 40.0 * s, band.center().y),
-            Align2::RIGHT_CENTER,
-            tr!(
-                "{n} / {total}     ← →  ·  Esc: back",
-                n = view.index + 1,
-                total = n
-            ),
-            FontId::proportional(22.0 * s),
-            theme::text_dim(),
-        );
-        paint_back_button(painter, back_rect, back_response.hovered(), s);
+        // Caption: always in the plain viewer; in a slideshow for a moment after a key and
+        // while it is paused.
+        let paused = view.slideshow.as_ref().map(|(_, paused)| *paused);
+        let caption = paused.is_none_or(|p| p) || now < view.caption_until;
+        if caption {
+            if paused == Some(false) {
+                ui.ctx().request_repaint_after(view.caption_until - now);
+            }
+            let band = Rect::from_min_max(
+                Pos2::new(screen_rect.min.x, screen_rect.max.y - 70.0 * s),
+                screen_rect.max,
+            );
+            painter.rect_filled(band, 0.0, Color32::from_black_alpha(150));
+            painter.text(
+                Pos2::new(band.min.x + 40.0 * s, band.center().y),
+                Align2::LEFT_CENTER,
+                fit_text(
+                    painter,
+                    &view.files[wanted].name,
+                    &FontId::proportional(24.0 * s),
+                    band.width() * 0.45,
+                ),
+                FontId::proportional(24.0 * s),
+                theme::text(),
+            );
+            let (pos, total) = (view.pos + 1, n);
+            let hint = match &view.slideshow {
+                None => tr!(
+                    "{n} / {total}     ← →  ·  Play/Pause: slideshow  ·  Esc: back",
+                    n = pos,
+                    total = total
+                ),
+                Some((settings, _)) if settings.interval_secs == 0 => tr!(
+                    "{n} / {total}     Slideshow  ·  ← →  ·  Esc: back",
+                    n = pos,
+                    total = total
+                ),
+                Some((_, true)) => tr!(
+                    "{n} / {total}     Slideshow paused  ·  Play/Pause: go on  ·  Esc: back",
+                    n = pos,
+                    total = total
+                ),
+                Some((_, false)) => tr!(
+                    "{n} / {total}     Slideshow  ·  Play/Pause: pause  ·  Esc: back",
+                    n = pos,
+                    total = total
+                ),
+            };
+            painter.text(
+                Pos2::new(band.max.x - 40.0 * s, band.center().y),
+                Align2::RIGHT_CENTER,
+                hint,
+                FontId::proportional(22.0 * s),
+                theme::text_dim(),
+            );
+            paint_back_button(painter, back_rect, back_response.hovered(), s);
+        }
         self.screen = Screen::Picture(view);
     }
 
@@ -5339,6 +5927,7 @@ impl App {
                     recent::Kind::Audio,
                 );
             }
+            crate::favorites::opened(&view.back.folder_id, &view.back.sub, &track.name);
             view.recorded = Some(track.path.clone());
         }
         let back_to_browser = |view: MusicView| -> Screen {
@@ -5732,6 +6321,7 @@ impl App {
                 track.map(tracks::hint).unwrap_or_default(),
             )
         };
+        let starred = menu.back.is_starred(&menu.back.sub, &menu.entry.name);
         let menu_items: Vec<MenuItem> = items
             .iter()
             .map(|item| match item {
@@ -5770,6 +6360,7 @@ impl App {
                     enabled: false,
                     ..MenuItem::new(tr!("Reading subtitles and audio tracks…"), "")
                 },
+                VideoItem::Favorite => favorite_item(starred),
                 VideoItem::Back => MenuItem::new(tr!("Back"), ""),
             })
             .collect();
@@ -5802,6 +6393,13 @@ impl App {
             }
             Some(VideoItem::Back) => {
                 self.screen = Screen::Browse(menu.back);
+                return;
+            }
+            Some(VideoItem::Favorite) => {
+                let sub = menu.back.sub.clone();
+                menu.back.toggle_star(&sub, &menu.entry);
+                self.favorites_tile = None;
+                self.screen = Screen::VideoChoose(menu);
                 return;
             }
             Some(VideoItem::WatchToEnd) => {
@@ -6192,13 +6790,388 @@ impl App {
             let mut sub = hit.sub;
             sub.push(hit.name);
             let mut b = Browse::open(folder, sub, None);
-            b.search = Some(view);
+            b.origin = Some(Origin::Search(view));
             self.screen = Screen::Browse(b);
             return;
         }
         let mut b = Browse::open(folder, hit.sub, Some(&hit.name));
-        b.search = Some(view);
+        b.origin = Some(Origin::Search(view));
         match b.entries.iter().find(|e| e.name == hit.name).cloned() {
+            Some(entry) if entry.kind != EntryKind::Folder => self.open_file(b, entry),
+            _ => self.screen = Screen::Browse(b),
+        }
+    }
+}
+
+impl App {
+    /// Read the favorites for the view's filters: only this home screen's folders that are
+    /// available, and only files the folder browser would show (`library::file_entry`).
+    fn refresh_favorites(&self, view: &mut FavoritesView) {
+        use crate::favorites::{Favorites, Filter as FavFilter};
+        let (config, _) = self.config();
+        let available: Vec<&FolderSettings> = config
+            .folders
+            .iter()
+            .filter(|f| self.folder_ok.get(&f.id).copied().unwrap_or(false))
+            .collect();
+        let ids: Vec<&str> = available.iter().map(|f| f.id.as_str()).collect();
+        let favorites = Favorites::load();
+        let all = favorites.list(&ids, &FavFilter::default());
+        view.folders = available
+            .iter()
+            .filter(|f| all.iter().any(|i| i.folder == f.id))
+            .map(|f| (f.id.clone(), f.name.clone()))
+            .collect();
+        if view
+            .folder
+            .as_ref()
+            .is_some_and(|id| !view.folders.iter().any(|(f, _)| f == id))
+        {
+            view.folder = None;
+        }
+        let filter = FavFilter {
+            kind: view.kind,
+            folder: view.folder.clone(),
+        };
+        let rows: Vec<FavoriteRow> = favorites
+            .list(&ids, &filter)
+            .into_iter()
+            .filter_map(|item| {
+                let folder = available.iter().find(|f| f.id == item.folder)?;
+                let root = PathBuf::from(&folder.path);
+                let entry =
+                    library::file_entry(&root, &item.sub, &item.name, &Filter::from(*folder))?;
+                (crate::favorites::Kind::of(entry.kind) == Some(item.kind)).then(|| FavoriteRow {
+                    item,
+                    entry,
+                    folder_name: folder.name.clone(),
+                })
+            })
+            .collect();
+        if let FavoritesFocus::Item(i) = view.focus {
+            view.focus = FavoritesFocus::Item(i.min(rows.len().saturating_sub(1)));
+        }
+        view.items = Some(rows);
+    }
+
+    fn favorites_screen(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        s: f32,
+        keys: &Keys,
+    ) {
+        let Screen::Favorites(mut view) = std::mem::replace(&mut self.screen, Screen::Home) else {
+            return;
+        };
+        if view.items.is_none() {
+            self.refresh_favorites(&mut view);
+        }
+        let count = view.items.as_ref().map_or(0, Vec::len);
+        let margin = 80.0 * s;
+        let filter_top = 150.0 * s;
+        let list_top = 260.0 * s;
+        let row_h = 78.0 * s;
+        let visible =
+            (((screen_rect.height() - list_top - 80.0 * s) / row_h).floor() as usize).max(1);
+
+        // Navigation: the two filters on top (left / right between them, OK changes the
+        // value), the list below.
+        let mut changed = false;
+        let mut open = None;
+        let mut enter = keys.enter && !self.just_opened();
+        match view.focus {
+            FavoritesFocus::Kind | FavoritesFocus::Folder => {
+                if keys.left {
+                    view.focus = FavoritesFocus::Kind;
+                }
+                if keys.right {
+                    view.focus = FavoritesFocus::Folder;
+                }
+                if keys.down && count > 0 {
+                    view.focus = FavoritesFocus::Item(view.first.min(count - 1));
+                }
+            }
+            FavoritesFocus::Item(i) => {
+                if keys.up && i == 0 {
+                    view.focus = FavoritesFocus::Kind;
+                } else if keys.up {
+                    view.focus = FavoritesFocus::Item(i - 1);
+                }
+                if keys.down && i + 1 < count {
+                    view.focus = FavoritesFocus::Item(i + 1);
+                }
+                if keys.page_up {
+                    view.focus = FavoritesFocus::Item(i.saturating_sub(visible));
+                }
+                if keys.page_down && count > 0 {
+                    view.focus = FavoritesFocus::Item((i + visible).min(count - 1));
+                }
+                if count == 0 {
+                    view.focus = FavoritesFocus::Kind;
+                }
+            }
+        }
+
+        // Header
+        let (back_rect, back_response) = back_button(ui, screen_rect, s);
+        paint_back_button(painter, back_rect, back_response.hovered(), s);
+        let title_x = back_rect.max.x - screen_rect.min.x + 30.0 * s;
+        painter.text(
+            screen_rect.min + Vec2::new(title_x, 56.0 * s),
+            Align2::LEFT_TOP,
+            tr!("Favorites"),
+            FontId::proportional(42.0 * s),
+            theme::text(),
+        );
+        if let FavoritesFocus::Item(i) = view.focus
+            && count > 0
+        {
+            painter.text(
+                Pos2::new(screen_rect.max.x - margin, screen_rect.min.y + 72.0 * s),
+                Align2::RIGHT_TOP,
+                format!("{} / {count}", i + 1),
+                FontId::proportional(26.0 * s),
+                theme::text_dim(),
+            );
+        }
+
+        // Filters
+        let kind_label = match view.kind {
+            None => tr!("All kinds"),
+            Some(crate::favorites::Kind::Video) => tr!("Videos"),
+            Some(crate::favorites::Kind::Audio) => tr!("Music"),
+            Some(crate::favorites::Kind::Image) => tr!("Pictures"),
+        };
+        let folder_label = view
+            .folder
+            .as_ref()
+            .and_then(|id| view.folders.iter().find(|(f, _)| f == id))
+            .map_or_else(|| tr!("All folders").to_string(), |(_, name)| name.clone());
+        let filter_w = 420.0 * s;
+        let mut clicked_filter = None;
+        for (n, (focus, label)) in [
+            (FavoritesFocus::Kind, tr!("Show: {what}", what = kind_label)),
+            (
+                FavoritesFocus::Folder,
+                tr!("Folder: {what}", what = folder_label),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = Rect::from_min_size(
+                screen_rect.min + Vec2::new(margin + n as f32 * (filter_w + 24.0 * s), filter_top),
+                Vec2::new(filter_w, 70.0 * s),
+            );
+            let focused = view.focus == focus;
+            theme::fill_box(
+                painter,
+                rect,
+                CornerRadius::same((35.0 * s) as u8),
+                if focused {
+                    theme::accent()
+                } else {
+                    theme::tile()
+                },
+            );
+            let font = FontId::proportional(28.0 * s);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                fit_text(
+                    painter,
+                    &format!("{label}  ▾"),
+                    &font,
+                    rect.width() - 40.0 * s,
+                ),
+                font,
+                theme::on(focused),
+            );
+            let id = ui.make_persistent_id(("favorites-filter", n));
+            if ui.interact(rect, id, Sense::click()).clicked() && !self.just_opened() {
+                view.focus = focus;
+                clicked_filter = Some(focus);
+            }
+        }
+        let pressed_filter = clicked_filter.or(match view.focus {
+            FavoritesFocus::Kind | FavoritesFocus::Folder if enter => {
+                enter = false;
+                Some(view.focus)
+            }
+            _ => None,
+        });
+        match pressed_filter {
+            Some(FavoritesFocus::Kind) => {
+                let at = FAVORITE_KINDS
+                    .iter()
+                    .position(|k| *k == view.kind)
+                    .unwrap_or(0);
+                view.kind = FAVORITE_KINDS[(at + 1) % FAVORITE_KINDS.len()];
+                changed = true;
+            }
+            Some(FavoritesFocus::Folder) => {
+                // All → each folder with favorites → all.
+                let at = view
+                    .folder
+                    .as_ref()
+                    .and_then(|id| view.folders.iter().position(|(f, _)| f == id));
+                let next = at.map_or(0, |i| i + 1);
+                view.folder = view.folders.get(next).map(|(id, _)| id.clone());
+                changed = true;
+            }
+            _ => {}
+        }
+
+        // The list
+        let selected = match view.focus {
+            FavoritesFocus::Item(i) => Some(i),
+            _ => None,
+        };
+        if let Some(i) = selected {
+            if i < view.first {
+                view.first = i;
+            } else if i >= view.first + visible {
+                view.first = i + 1 - visible;
+            }
+        }
+        view.first = view.first.min(count.saturating_sub(visible));
+        let mut selected_rect = None;
+        let rows = view.items.clone().unwrap_or_default();
+        if rows.is_empty() {
+            let text = if view.kind.is_none() && view.folder.is_none() {
+                tr!(
+                    "Nothing starred yet: hold OK on a video, song or picture and choose “Add to favorites”"
+                )
+            } else {
+                tr!("No favorites of this kind")
+            };
+            let font = FontId::proportional(30.0 * s);
+            painter.text(
+                screen_rect.min + Vec2::new(margin, list_top + 30.0 * s),
+                Align2::LEFT_TOP,
+                fit_text(painter, text, &font, screen_rect.width() - 2.0 * margin),
+                font,
+                theme::text_dim(),
+            );
+        }
+        for (i, row) in rows.iter().enumerate().skip(view.first).take(visible) {
+            let rect = Rect::from_min_size(
+                screen_rect.min + Vec2::new(margin, list_top + (i - view.first) as f32 * row_h),
+                Vec2::new(screen_rect.width() - 2.0 * margin, row_h - 10.0 * s),
+            );
+            let focused = selected == Some(i);
+            theme::fill_box(
+                painter,
+                rect,
+                CornerRadius::same((12.0 * s) as u8),
+                if focused {
+                    theme::accent()
+                } else {
+                    theme::tile()
+                },
+            );
+            paint_entry_icon(
+                painter,
+                row.entry.kind,
+                Pos2::new(rect.min.x + 45.0 * s, rect.center().y),
+                20.0 * s,
+            );
+            // The name, and where it is (dimmer, on the right).
+            let mut place = vec![row.folder_name.as_str()];
+            place.extend(row.item.sub.iter().map(String::as_str));
+            let place_font = FontId::proportional(22.0 * s);
+            let place_text = fit_text(
+                painter,
+                &place.join("  ›  "),
+                &place_font,
+                rect.width() * 0.35,
+            );
+            painter.text(
+                Pos2::new(rect.max.x - 30.0 * s, rect.center().y),
+                Align2::RIGHT_CENTER,
+                place_text,
+                place_font,
+                theme::on(focused).gamma_multiply(0.7),
+            );
+            let font = FontId::proportional(30.0 * s);
+            painter.text(
+                Pos2::new(rect.min.x + 90.0 * s, rect.center().y),
+                Align2::LEFT_CENTER,
+                fit_text(
+                    painter,
+                    &row.entry.name,
+                    &font,
+                    rect.width() * 0.6 - 90.0 * s,
+                ),
+                font,
+                theme::on(focused),
+            );
+            if focused {
+                selected_rect = Some(rect);
+            }
+            // A press waits for a long press (start options), like in the folder browser.
+            let id = ui.make_persistent_id(("favorite", i));
+            let response = ui.interact(rect, id, Sense::click());
+            if !self.just_opened()
+                && response.contains_pointer()
+                && ui.ctx().input(|i| i.pointer.primary_pressed())
+            {
+                view.focus = FavoritesFocus::Item(i);
+                self.start_hold(HoldTarget::Favorite(i));
+            }
+        }
+        if enter && let Some(i) = selected {
+            self.start_hold(HoldTarget::Favorite(i));
+        }
+        match self.follow_hold(selected.map(HoldTarget::Favorite)) {
+            Some(Outcome::Short(HoldTarget::Favorite(i))) => open = Some((i, false)),
+            Some(Outcome::Long(HoldTarget::Favorite(i))) => open = Some((i, true)),
+            Some(Outcome::Holding(progress)) => {
+                if let Some(rect) = selected_rect {
+                    paint_hold_progress(painter, rect, s, progress);
+                }
+            }
+            _ => {}
+        }
+        painter.text(
+            Pos2::new(screen_rect.min.x + margin, screen_rect.max.y - 50.0 * s),
+            Align2::LEFT_CENTER,
+            tr!("Enter: open     Hold Enter: options     ↑: filters     Esc / Backspace: back"),
+            FontId::proportional(22.0 * s),
+            theme::text_dim(),
+        );
+
+        if keys.back || back_response.clicked() {
+            self.hold = None;
+            return; // home screen
+        }
+        if changed {
+            view.first = 0;
+            self.refresh_favorites(&mut view);
+        }
+        if let Some((i, long)) = open
+            && let Some(row) = rows.get(i)
+        {
+            self.open_favorite(view, row, long);
+            return;
+        }
+        self.screen = Screen::Favorites(view);
+    }
+
+    /// Open a favorite from its own folder (checked again by the folder browser's rules);
+    /// back returns to the favorites.
+    fn open_favorite(&mut self, view: Box<FavoritesView>, row: &FavoriteRow, long: bool) {
+        let (config, _) = self.config();
+        let Some(folder) = config.folders.iter().find(|f| f.id == row.item.folder) else {
+            self.screen = Screen::Favorites(view);
+            return;
+        };
+        let mut b = Browse::open(folder, row.item.sub.clone(), Some(&row.item.name));
+        b.origin = Some(Origin::Favorites(view));
+        match b.entries.iter().find(|e| e.name == row.item.name).cloned() {
+            Some(entry) if entry.kind != EntryKind::Folder && long => self.entry_options(b, entry),
             Some(entry) if entry.kind != EntryKind::Folder => self.open_file(b, entry),
             _ => self.screen = Screen::Browse(b),
         }
@@ -7186,6 +8159,44 @@ fn paint_pong_tile(painter: &egui::Painter, rect: Rect, s: f32, focus: f32) {
 }
 
 /// A folder: tab plus body, `width` wide, centered on `center`.
+/// The "Favorites" tile (first in the folders row).
+fn paint_favorites_tile(painter: &egui::Painter, rect: Rect, s: f32, subtitle: &str, focus: f32) {
+    let rect = rect.expand(focus * 12.0 * s);
+    let radius = CornerRadius::same((18.0 * s) as u8);
+    theme::fill_box(painter, rect, radius, theme::tile());
+    if focus > 0.0 {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(4.0 * s, theme::accent().gamma_multiply(focus)),
+            StrokeKind::Outside,
+        );
+    }
+    let center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.36);
+    paint_star(
+        painter,
+        center,
+        rect.width() * 0.26,
+        Color32::from_rgb(0xf2, 0xb5, 0x44),
+    );
+    paint_tile_texts(painter, rect, s, tr!("Favorites"), subtitle, 1.0);
+}
+
+/// A filled five-pointed star (a triangle fan: a star isn't convex).
+fn paint_star(painter: &egui::Painter, center: Pos2, r: f32, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color);
+    for k in 0..10 {
+        let radius = if k % 2 == 0 { r } else { r * 0.42 };
+        let angle = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+        mesh.colored_vertex(center + radius * Vec2::angled(angle), color);
+    }
+    for k in 0..10u32 {
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
+    }
+    painter.add(mesh);
+}
+
 fn paint_folder_icon(painter: &egui::Painter, center: Pos2, width: f32, alpha: f32) {
     let c = |col: Color32| col.gamma_multiply(alpha);
     let h = width * 0.72;

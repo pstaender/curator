@@ -1,4 +1,8 @@
 //! Loading pictures for the built-in viewer (read-only).
+//!
+//! AVIF needs a native AV1 decoder the `image` crate doesn't have in our build, so mpv
+//! (installed anyway, with dav1d) writes it as a PNG into a temporary folder in our cache
+//! (`store::picture_cache_dir`), which is read and removed again (like `wallpaper.rs`).
 
 use std::io::{BufRead, Cursor, Seek};
 use std::path::Path;
@@ -17,6 +21,11 @@ pub struct Picture {
 /// Decode a picture, turn it upright (EXIF orientation of phone photos) and shrink it to fit
 /// `max_width` × `max_height` (never enlarged). Slow for big photos: call from a thread.
 pub fn load(path: &Path, max_width: u32, max_height: u32) -> Result<Picture, String> {
+    if crate::wallpaper::extension(path) == "avif" {
+        let cache = crate::store::picture_cache_dir().ok_or("no cache directory")?;
+        let bytes = avif_png(path, &cache).map_err(|e| e.to_string())?;
+        return load_bytes(&bytes, max_width, max_height);
+    }
     let reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .map_err(|e| e.to_string())?;
@@ -29,6 +38,22 @@ pub fn load_bytes(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Pictu
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     decode(reader, max_width, max_height)
+}
+
+/// An AVIF picture as PNG bytes (mpv, in a temporary folder of `cache`, ours).
+fn avif_png(path: &Path, cache: &Path) -> std::io::Result<Vec<u8>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let work = cache.join(format!(
+        "{}-{}.part",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    let result = crate::wallpaper::avif_with_mpv(path, &work).and_then(std::fs::read);
+    let _ = std::fs::remove_dir_all(&work);
+    result
 }
 
 fn decode<R: BufRead + Seek>(
@@ -80,5 +105,29 @@ mod tests {
         std::fs::write(&path, b"not a picture").unwrap();
         assert!(load(&path, 100, 100).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn avif_goes_through_mpv_and_leaves_nothing_behind() {
+        let mpv = std::process::Command::new("mpv")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .status();
+        if !mpv.is_ok_and(|s| s.success()) {
+            eprintln!("mpv not installed: skipped");
+            return;
+        }
+        let cache = std::env::temp_dir().join(format!("curator-avif-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        let avif = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/test.avif");
+        let bytes = avif_png(&avif, &cache).unwrap();
+        let p = load_bytes(&bytes, 1000, 1000).unwrap();
+        assert_eq!((p.width, p.height), (320, 200));
+        assert_eq!(
+            std::fs::read_dir(&cache).unwrap().count(),
+            0,
+            "work folder removed"
+        );
+        let _ = std::fs::remove_dir_all(cache);
     }
 }

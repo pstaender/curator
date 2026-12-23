@@ -76,7 +76,7 @@ fn most_specific<'a, T>(
 
 pub fn evaluate(rules: &[LimitRule], situation: &Situation, now: NaiveDateTime) -> Status {
     // An unlock (PIN / admin panel) beats everything while it lasts, also a parent's lock:
-    // "15 more minutes" over a parent's lock ends locked again (locking ends any unlock).
+    // "15 min" over a parent's lock ends locked again (locking ends any unlock).
     if let Some(until) = situation.unlocked_until
         && until > now
     {

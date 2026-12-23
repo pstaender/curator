@@ -312,8 +312,8 @@ const DE: &[(&str, &str)] = &[
     ("Nothing to show here", "Hier gibt es nichts zu sehen"),
     ("Recently played", "Zuletzt abgespielt"),
     (
-        "Enter: open     Hold Enter on a video: options     Esc / Backspace: back",
-        "Enter: öffnen     Enter halten bei einem Video: Optionen     Esc / Rücktaste: zurück",
+        "Enter: open     Hold Enter on a file: options, ★ favorite     Esc / Backspace: back",
+        "Enter: öffnen     Enter halten bei einer Datei: Optionen, ★ Favorit     Esc / Rücktaste: zurück",
     ),
     // Search
     ("Search", "Suche"),
@@ -409,8 +409,49 @@ const DE: &[(&str, &str)] = &[
     ),
     ("Loading…", "Wird geladen …"),
     (
-        "{n} / {total}     ← →  ·  Esc: back",
-        "{n} / {total}     ← →  ·  Esc: zurück",
+        "{n} / {total}     ← →  ·  Play/Pause: slideshow  ·  Esc: back",
+        "{n} / {total}     ← →  ·  Play/Pause: Diashow  ·  Esc: zurück",
+    ),
+    (
+        "{n} / {total}     Slideshow  ·  ← →  ·  Esc: back",
+        "{n} / {total}     Diashow  ·  ← →  ·  Esc: zurück",
+    ),
+    (
+        "{n} / {total}     Slideshow  ·  Play/Pause: pause  ·  Esc: back",
+        "{n} / {total}     Diashow  ·  Play/Pause: anhalten  ·  Esc: zurück",
+    ),
+    (
+        "{n} / {total}     Slideshow paused  ·  Play/Pause: go on  ·  Esc: back",
+        "{n} / {total}     Diashow angehalten  ·  Play/Pause: weiter  ·  Esc: zurück",
+    ),
+    ("Show picture", "Bild anzeigen"),
+    ("Slideshow from here", "Diashow ab hier"),
+    (
+        "The pictures of this folder one after the other",
+        "Die Bilder dieses Ordners nacheinander",
+    ),
+    // Favorites
+    ("Favorites", "Favoriten"),
+    ("{n} starred", "{n} markiert"),
+    ("Add to favorites", "Zu den Favoriten"),
+    ("Remove from favorites", "Aus den Favoriten entfernen"),
+    ("Starred ★", "Markiert ★"),
+    (
+        "Shows it under Favorites on the home screen",
+        "Erscheint unter „Favoriten“ auf dem Startbildschirm",
+    ),
+    ("All kinds", "Alles"),
+    ("All folders", "Alle Ordner"),
+    ("Show: {what}", "Zeigen: {what}"),
+    ("Folder: {what}", "Ordner: {what}"),
+    ("No favorites of this kind", "Keine Favoriten dieser Art"),
+    (
+        "Nothing starred yet: hold OK on a video, song or picture and choose “Add to favorites”",
+        "Noch nichts markiert: OK auf einem Video, Lied oder Bild gedrückt halten und „Zu den Favoriten“ wählen",
+    ),
+    (
+        "Enter: open     Hold Enter: options     ↑: filters     Esc / Backspace: back",
+        "Enter: öffnen     Enter halten: Optionen     ↑: Filter     Esc / Rücktaste: zurück",
     ),
     (
         "{folder}  ·  Track {n} of {total}",
@@ -427,9 +468,9 @@ const DE: &[(&str, &str)] = &[
         "Gedrückt halten, um zum Startbildschirm zu gehen …",
     ),
     // Lock screen and time limits
-    ("15 more minutes", "15 Minuten mehr"),
-    ("30 more minutes", "30 Minuten mehr"),
-    ("45 more minutes", "45 Minuten mehr"),
+    ("15 min", "15 min"),
+    ("30 min", "30 min"),
+    ("45 min", "45 min"),
     ("1 more hour", "1 Stunde mehr"),
     ("2 more hours", "2 Stunden mehr"),
     ("Rest of today", "Den Rest des Tages"),

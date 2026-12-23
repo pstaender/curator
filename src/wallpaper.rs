@@ -78,7 +78,7 @@ pub fn load(
     Ok(Wallpaper { background, glass })
 }
 
-fn extension(path: &Path) -> String {
+pub fn extension(path: &Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default()
@@ -127,6 +127,14 @@ fn avif_to_png(path: &Path, cache: &Path) -> std::io::Result<PathBuf> {
     let work = cache.join(format!("{stem}.part"));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
+    let result = avif_with_mpv(path, &work).and_then(|made| std::fs::rename(made, &png));
+    let _ = std::fs::remove_dir_all(&work);
+    result.map(|()| png)
+}
+
+/// Let mpv write the first frame of an AVIF file as a PNG into the empty folder `work`
+/// (ours, in the cache); returns that file. The picture itself is only read.
+pub fn avif_with_mpv(path: &Path, work: &Path) -> std::io::Result<PathBuf> {
     let mut child = Command::new("mpv")
         .arg("--no-config")
         .arg("--msg-level=all=no")
@@ -148,21 +156,15 @@ fn avif_to_png(path: &Path, cache: &Path) -> std::io::Result<PathBuf> {
         if started.elapsed() > MPV_TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = std::fs::remove_dir_all(&work);
             return Err(std::io::Error::other("mpv took too long"));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let made = std::fs::read_dir(&work)?
+    std::fs::read_dir(work)?
         .flatten()
         .map(|e| e.path())
-        .find(|p| extension(p) == "png");
-    let result = match made {
-        Some(made) => std::fs::rename(made, &png).map(|()| png),
-        None => Err(std::io::Error::other("mpv could not read the picture")),
-    };
-    let _ = std::fs::remove_dir_all(&work);
-    result
+        .find(|p| extension(p) == "png")
+        .ok_or_else(|| std::io::Error::other("mpv could not read the picture"))
 }
 
 #[cfg(test)]

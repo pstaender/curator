@@ -40,6 +40,9 @@ import {
   type ProgramIcon,
   PROGRAM_ICONS,
   type Weekday,
+  SLIDESHOW_MIN_SECS,
+  SLIDESHOW_MAX_SECS,
+  type SlideTransition,
 } from "../config";
 import { summarize, type UsageEntry } from "../usage-summary";
 import { ICONS } from "./icons";
@@ -421,7 +424,12 @@ function SettingsPage({ onLogout }: { onLogout: () => void }) {
       content = <DiscsTab config={screen} setConfig={setScreen} />;
       break;
     case "media/folders":
-      content = <FoldersSection folders={screen.folders} allIds={allIds} onChange={(folders) => setScreen({ ...screen, folders })} />;
+      content = (
+        <>
+          <FoldersSection folders={screen.folders} allIds={allIds} onChange={(folders) => setScreen({ ...screen, folders })} />
+          <SlideshowCard config={screen} setConfig={setScreen} />
+        </>
+      );
       break;
     case "media/websites":
       content = <WebsitesSection websites={screen.websites} allIds={allIds} onChange={(websites) => setScreen({ ...screen, websites })} />;
@@ -1523,9 +1531,9 @@ function RemoteTab(props: { status: Status | null; reload: () => void; setNotice
 
 /** Unlock choices of the Status tab: minutes, label (as on the TV's lock screen). */
 const UNLOCK_CHOICES: [number, string][] = [
-  [15, "15 minutes"],
-  [30, "30 minutes"],
-  [45, "45 minutes"],
+  [15, "15 min"],
+  [30, "30 min"],
+  [45, "45 min"],
   [60, "1 hour"],
   [120, "2 hours"],
 ];
@@ -2253,6 +2261,72 @@ function FoldersSection(props: { folders: FolderSettings[]; allIds: string[]; on
       ) : (
         folders.length < 50 && <button onClick={() => setPicking("new")}>Add folder…</button>
       )}
+    </section>
+  );
+}
+
+/** The picture viewer's slideshow (`slideshow` of the home screen). */
+function SlideshowCard({ config, setConfig }: ScreenProps) {
+  const show = config.slideshow;
+  const set = (patch: Partial<HomeScreen["slideshow"]>) => setConfig({ ...config, slideshow: { ...show, ...patch } });
+  const timed = show.interval_secs > 0;
+  return (
+    <section className="card">
+      <h3>Slideshow</h3>
+      <p className="hint">
+        On the TV, hold OK on a picture and choose "Slideshow from here", or press Play/Pause while a picture is shown.
+        Pictures can also be starred there: starred videos, music and pictures appear under "Favorites", the first tile of
+        the folders row.
+      </p>
+      <label className="toggle">
+        <input type="checkbox" checked={timed} onChange={(e) => set({ interval_secs: e.target.checked ? 8 : 0 })} />
+        <span>
+          Next picture automatically
+          <small>When off, the next picture comes with the remote (OK or →). Play/Pause pauses a timed slideshow.</small>
+        </span>
+      </label>
+      <label className="field inline">
+        <span>Seconds per picture</span>
+        <input
+          type="number"
+          min={SLIDESHOW_MIN_SECS}
+          max={SLIDESHOW_MAX_SECS}
+          value={timed ? show.interval_secs : 8}
+          disabled={!timed}
+          onChange={(e) =>
+            set({ interval_secs: Math.min(SLIDESHOW_MAX_SECS, Math.max(SLIDESHOW_MIN_SECS, Math.round(Number(e.target.value) || 8))) })
+          }
+        />
+      </label>
+      <label className="toggle">
+        <input type="checkbox" checked={show.endless} onChange={(e) => set({ endless: e.target.checked })} />
+        <span>
+          Endless
+          <small>After the last picture the first comes again (and back from the first to the last).</small>
+        </span>
+      </label>
+      <label className="toggle">
+        <input type="checkbox" checked={show.shuffle} onChange={(e) => set({ shuffle: e.target.checked })} />
+        <span>
+          Random order
+          <small>Starts with the chosen picture, then the others of the folder in random order.</small>
+        </span>
+      </label>
+      <label className="field">
+        <span>Transition</span>
+        <select value={show.transition} onChange={(e) => set({ transition: e.target.value as SlideTransition })}>
+          <option value="none">None</option>
+          <option value="fade">Fade</option>
+          <option value="slide">Vertical move</option>
+        </select>
+      </label>
+      <label className="toggle">
+        <input type="checkbox" checked={show.ken_burns} onChange={(e) => set({ ken_burns: e.target.checked })} />
+        <span>
+          Ken Burns effect
+          <small>Slowly zooms and pans over each picture.</small>
+        </span>
+      </label>
     </section>
   );
 }

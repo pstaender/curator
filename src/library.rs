@@ -19,7 +19,10 @@ const AUDIO: &[&str] = &[
     "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "aac", "wav", "wma", "aiff", "aif", "ape",
     "mka", "alac",
 ];
-const IMAGES: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff"];
+/// AVIF is decoded through mpv (`pictures.rs`).
+const IMAGES: &[&str] = &[
+    "jpg", "jpeg", "jfif", "png", "apng", "gif", "webp", "avif", "bmp", "tif", "tiff",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -259,6 +262,8 @@ mod tests {
         };
         assert_eq!(f.kind_of("a.MKV"), Some(EntryKind::Video));
         assert_eq!(f.kind_of("a.jpeg"), Some(EntryKind::Image));
+        assert_eq!(f.kind_of("a.AVIF"), Some(EntryKind::Image));
+        assert_eq!(f.kind_of("a.webp"), Some(EntryKind::Image));
         assert_eq!(f.kind_of("a.pdf"), None); // only media
         assert_eq!(f.kind_of("a.heic"), None); // can't be displayed
         assert_eq!(f.kind_of("a.flac"), None); // audio not enabled

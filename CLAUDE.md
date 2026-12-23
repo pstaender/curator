@@ -156,7 +156,7 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
     use up time). The UI evaluates the limits every second.
   - Time up / outside the window / locked by a parent: players, music and websites are stopped
     and the lock screen appears (`src/lock.rs`): number pad (remote arrows + OK, digit keys,
-    mouse); after the right PIN: 15 / 30 / 45 more minutes, 1 / 2 more hours or rest of today. Without a PIN:
+    mouse); after the right PIN: "15 min" / "30 min" / "45 min", 1 / 2 more hours or rest of today. Without a PIN:
     "A parent can unlock it in the admin panel". In the last 5 minutes a countdown ("Time left 4:32",
     red in the last minute) shows in the top-right corner.
   - Lock button (padlock, top right of the home screen, always shown; without a PIN only the
@@ -435,7 +435,9 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   and chooses which media is visible: **videos**, **music** and/or **pictures** (fixed
   extension lists in `src/library.rs`). **Only these media files are ever shown**; other
   files (documents etc.) never appear. Picture formats are limited to what the built-in viewer
-  can decode (JPEG, PNG, GIF, WebP, BMP, TIFF).
+  can decode (JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and AVIF: mpv writes it as a PNG into a
+  temporary folder in `$XDG_CACHE_HOME/curator/pictures/`, read and removed at once,
+  `pictures::avif_png`; the `image` crate would need a native AV1 decoder).
 - On the home screen, each folder is a tile in the "Folders" row. It can be browsed (subfolders
   plus visible files); hidden files (`.name`) are never shown. A folder that doesn't exist or
   can't be read is shown semi-transparent.
@@ -450,6 +452,32 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   (`library::file_entry`: no hidden names, inside the folder, filter allows it), so removed
   files or a changed filter never show. Opening one opens its own folder first, so back and
   next/previous track work there.
+- **Start options (long press) for every file:** videos as before (`Screen::VideoChoose`, now
+  also "Add to / Remove from favorites"); music and pictures `Screen::FileMenu` (Play / Show
+  picture, "Slideshow from here" for pictures, favorite, Back). Starred files show a ★ on
+  their row.
+- **Favorites (`src/favorites.rs`, `$XDG_DATA_HOME/curator/favorites.json`):** folder id +
+  subfolders + name + kind, `added` / `opened` (Unix s; updated when a starred file is
+  opened: video start, music track, picture opened), at most 2000. The folders row starts
+  with a "Favorites" tile once this home screen's folders have one (count cached in
+  `App::favorites_tile`, cleared on toggles). `Screen::Favorites`: two filter buttons
+  ("Show: All kinds / Videos / Music / Pictures", "Folder: All folders / <folders with
+  favorites>"; OK steps through the values, left/right between them, up from the list), the
+  list last opened first, each checked again with `library::file_entry` (gone or no longer
+  allowed: not shown). Opening goes through the file's own folder like the search
+  (`Browse::origin` = `Origin::Favorites`; back from that folder returns to the favorites,
+  which are read again). Long press: the start options.
+- **Slideshow (`slideshow` of each home screen, `src/slideshow.rs` pure + tested, admin:
+  Home screen & media → Folders):** started with "Slideshow from here" or Play/Pause in the
+  viewer. `interval_secs` 0 (default: next picture only by remote OK / → / click) or 2–600;
+  `endless` (last → first and back); `shuffle` (chosen picture first, the rest shuffled,
+  xorshift seeded by the time); `transition` none / fade (0.9 s cross-fade) / slide (0.7 s,
+  the new picture pushes the old one out vertically, from below going forward);
+  `ken_burns` (zoom 1 ↔ 1.15 and a pan per picture over interval + 2 × transition, 15 s by
+  hand; pictures loaded 1.15 × bigger). The next picture is loaded ahead
+  (`PictureView::ahead`). Play/Pause pauses a timed slideshow (ends one by hand), Stop ends
+  it; at the end without `endless` it pauses. The caption shows 3 s after a key and while
+  paused. A running timed slideshow keeps the screensaver away.
 - **Read-only** (see above). Browsing is confined to the configured folder: paths are
   canonicalized and must stay inside it, so `..` and symlinks pointing outside are refused.
 - Opening:
@@ -692,7 +720,9 @@ src/
   library.rs      read-only folder browsing (media filters, confinement to the folder)
   search.rs       search: name index per folder (background), matching
   sites.rs        website rules (allowed pages, always-blocked addresses); also used by web/
-  pictures.rs     picture decoding for the built-in viewer
+  pictures.rs     picture decoding for the built-in viewer (AVIF through mpv)
+  slideshow.rs    slideshow order, timer, transitions, Ken Burns (pure)
+  favorites.rs    starred files (favorites.json), filters
   audio.rs        built-in music player (windowless mpv controlled over IPC)
   volume.rs       system volume for the remote's volume buttons (wpctl / pactl)
   screensaver.rs  screensaver timing, title motion/colors, aerial files

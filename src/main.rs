@@ -8,6 +8,7 @@ mod cover;
 mod disc;
 mod dodger;
 mod emulator;
+mod favorites;
 mod gamepad;
 mod highscores;
 mod i18n;
@@ -35,6 +36,7 @@ mod stats;
 // Parts of it are only used by the browser window (web/, includes this file).
 #[allow(dead_code)]
 mod sites;
+mod slideshow;
 mod store;
 mod theme;
 mod tracks;

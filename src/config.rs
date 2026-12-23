@@ -78,6 +78,9 @@ pub struct HomeScreen {
     pub emulators: Vec<EmulatorSettings>,
     #[serde(default)]
     pub games: GameSettings,
+    /// The picture viewer's slideshow.
+    #[serde(default)]
+    pub slideshow: SlideshowSettings,
     /// TV channels of the built-in list (`broadcast.rs`), by id, in this order.
     #[serde(default)]
     pub tv: Vec<String>,
@@ -101,11 +104,53 @@ impl HomeScreen {
             programs: Vec::new(),
             emulators: Vec::new(),
             games: GameSettings::default(),
+            slideshow: SlideshowSettings::default(),
             tv: Vec::new(),
             radio: Vec::new(),
             limits: Vec::new(),
         }
     }
+}
+
+/// The picture viewer's slideshow (started from a picture's start options or with
+/// Play/Pause in the viewer).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SlideshowSettings {
+    /// Next picture every this many seconds; 0 = only when the remote says so.
+    pub interval_secs: u32,
+    /// After the last picture comes the first again (and before the first the last).
+    pub endless: bool,
+    /// Random order (the chosen picture first).
+    pub shuffle: bool,
+    pub transition: SlideTransition,
+    /// Slow zoom and pan over each picture ("Ken Burns" effect).
+    pub ken_burns: bool,
+}
+
+impl Default for SlideshowSettings {
+    fn default() -> Self {
+        Self {
+            interval_secs: 0,
+            endless: false,
+            shuffle: false,
+            transition: SlideTransition::None,
+            ken_burns: false,
+        }
+    }
+}
+
+/// Seconds between pictures: 0 (by hand) or this range.
+pub const SLIDESHOW_INTERVALS: std::ops::RangeInclusive<u32> = 2..=600;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlideTransition {
+    #[default]
+    None,
+    Fade,
+    /// The new picture pushes the old one out vertically.
+    Slide,
 }
 
 /// Usage statistics (`src/stats.rs`): what was used when, kept for `keep_days`.
@@ -156,6 +201,7 @@ pub struct View {
     pub programs: Vec<ProgramSettings>,
     pub emulators: Vec<EmulatorSettings>,
     pub games: GameSettings,
+    pub slideshow: SlideshowSettings,
     pub tv: Vec<String>,
     pub radio: Vec<String>,
     pub limits: Vec<LimitRule>,
@@ -198,6 +244,7 @@ impl Config {
             programs: s.programs.clone(),
             emulators: s.emulators.clone(),
             games: s.games.clone(),
+            slideshow: s.slideshow.clone(),
             tv: s.tv.clone(),
             radio: s.radio.clone(),
             limits: s.limits.clone(),
@@ -943,7 +990,7 @@ fn object(v: Option<&serde_json::Value>, path: &str) -> Result<(), String> {
 /// Inside one home screen (or a version-1 config): settings sections must be objects.
 fn screen_sections_are_objects(value: &serde_json::Value, at: &str) -> Result<(), String> {
     use serde_json::Value;
-    for key in ["home", "discs", "games"] {
+    for key in ["home", "discs", "games", "slideshow"] {
         object(value.get(key), &format!("{at}{key}"))?;
     }
     for path in ["games/pong", "games/bricks", "games/blocks", "games/dodger"] {
@@ -1159,6 +1206,14 @@ fn validate_screen(screen: &HomeScreen) -> Result<(), String> {
     }
     if !(1..=99).contains(&screen.games.bricks.lives) {
         return Err("games.bricks.lives must be 1 to 99".into());
+    }
+    let interval = screen.slideshow.interval_secs;
+    if interval != 0 && !SLIDESHOW_INTERVALS.contains(&interval) {
+        return Err(format!(
+            "slideshow.interval_secs must be 0 (by hand) or {} to {} seconds",
+            SLIDESHOW_INTERVALS.start(),
+            SLIDESHOW_INTERVALS.end()
+        ));
     }
     if screen.games.blocks.start_level > 9 {
         return Err("games.blocks.start_level must be 0 to 9".into());
@@ -1757,6 +1812,26 @@ mod tests {
     }
 
     #[test]
+    fn slideshow_settings() {
+        let config = parse(include_str!("../docs/config.example.json")).unwrap();
+        let s = &config.home_screens[0].slideshow;
+        assert_eq!(s.interval_secs, 8);
+        assert!(s.endless && !s.shuffle && s.ken_burns);
+        assert_eq!(s.transition, SlideTransition::Fade);
+        // Missing: by hand, no effects.
+        assert_eq!(
+            config.home_screens[1].slideshow,
+            SlideshowSettings::default()
+        );
+        for ok in [0, 2, 600] {
+            let text = format!(
+                r#"{{"version":2,"home_screens":[{{"id":"a","name":"A","default":true,"slideshow":{{"interval_secs":{ok}}}}}]}}"#
+            );
+            assert!(parse(&text).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_configs() {
         for bad in [
             r#"{"version":1,"home":{"theme":"blue"}}"#,
@@ -1837,6 +1912,20 @@ mod tests {
             r#"{"version":1,"parental":{"limits":[{"type":"window","until":"24:00","scope":{"kind":"every_day"}}]}}"#,
             r#"{"version":1,"parental":{"limits":[{"type":"nap","scope":{"kind":"every_day"}}]}}"#,
             r#"{"version":1,"parental":{"limits":[{"type":"budget","minutes":60,"scope":{"kind":"every_day","x":1}}]}}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"interval_secs":1}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"interval_secs":601}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"interval_secs":-5}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"interval_secs":2.5}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"interval_secs":"5"}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"transition":"zoom"}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"transition":null}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"shuffle":"yes"}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"endless":1}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"ken_burns":null}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":{"speed":3}}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":[]}]}"#,
+            r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"slideshow":null}]}"#,
+            r#"{"version":1,"slideshow":{"endless":true}}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":"zdf"}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":{}}]}"#,
             r#"{"version":2,"home_screens":[{"id":"a","name":"A","default":true,"tv":[1]}]}"#,

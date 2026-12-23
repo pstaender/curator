@@ -38,6 +38,11 @@ pub fn recent_path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("recent.json"))
 }
 
+/// `$XDG_DATA_HOME/curator/favorites.json`: starred files (`favorites.rs`).
+pub fn favorites_path() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP).join("favorites.json"))
+}
+
 /// `$XDG_DATA_HOME/curator/remote.json`: the remote's buttons (calibration).
 pub fn remote_path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("remote.json"))
@@ -142,6 +147,12 @@ pub fn search_index_dir() -> Option<PathBuf> {
 /// `$XDG_CACHE_HOME/curator/wallpapers`: AVIF wallpapers turned into PNG (`wallpaper.rs`).
 pub fn wallpaper_cache_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join(APP).join("wallpapers"))
+}
+
+/// `$XDG_CACHE_HOME/curator/pictures`: AVIF pictures of the folders, turned into PNG by
+/// mpv for the viewer (one temporary folder per picture, removed right after).
+pub fn picture_cache_dir() -> Option<PathBuf> {
+    Some(dirs::cache_dir()?.join(APP).join("pictures"))
 }
 
 pub fn emulator_data_dir() -> Option<PathBuf> {

@@ -163,6 +163,7 @@ test("reads default config, rejects invalid, saves and applies valid config", as
         programs: [],
         websites: [],
         games: { pong: { enabled: false, computer_level: "normal", points_to_win: 7 }, bricks: { enabled: false, lives: 5, sound: false }, blocks: { enabled: false, start_level: 0, sound: false }, dodger: { enabled: false, sound: false, music: false } },
+        slideshow: { interval_secs: 0, endless: false, shuffle: false, transition: "none", ken_burns: false },
         tv: [],
         radio: [],
         limits: [],

@@ -417,6 +417,20 @@ const BAD: unknown[] = [
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", icon: "dragon" }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x", shell: true }] }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, programs: [{ id: "p", name: "P", command: "x" }, { id: "p", name: "Q", command: "y" }] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: 1 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: 601 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: -5 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: 2.5 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: "5" } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { transition: "zoom" } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { transition: null } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { shuffle: "yes" } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { endless: 1 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { ken_burns: null } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { speed: 3 } }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: [] }] },
+  { version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: null }] },
+  { version: 1, slideshow: { endless: true } },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: "zdf" }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: {} }] },
   { version: 2, home_screens: [{ id: "a", name: "A", default: true, tv: [1] }] },
@@ -433,6 +447,17 @@ const BAD: unknown[] = [
   null,
   [],
 ];
+
+test("slideshow settings", () => {
+  const v = validateConfig(example);
+  expect(v.ok).toBe(true);
+  if (!v.ok) return;
+  expect(v.config.home_screens[0]!.slideshow).toEqual({ interval_secs: 8, endless: true, shuffle: false, transition: "fade", ken_burns: true });
+  expect(v.config.home_screens[1]!.slideshow).toEqual({ interval_secs: 0, endless: false, shuffle: false, transition: "none", ken_burns: false });
+  for (const ok of [0, 2, 600]) {
+    expect(validateConfig({ version: 2, home_screens: [{ id: "a", name: "A", default: true, slideshow: { interval_secs: ok } }] }).ok).toBe(true);
+  }
+});
 
 // Wrapped in [ ] because test.each spreads array entries into arguments.
 test.each(BAD.map((input) => [input]))("rejects %p", (input) => {

@@ -161,6 +161,51 @@ export type Theme = (typeof THEMES)[number];
 /** A stored wallpaper's name: 32 random hex digits and the type found by its magic bytes. */
 export const WALLPAPER_NAME = /^[0-9a-f]{32}\.(jpg|png|webp|avif)$/;
 export const MAX_WALLPAPER_BLUR = 100;
+
+export const SLIDE_TRANSITIONS = ["none", "fade", "slide"] as const;
+export type SlideTransition = (typeof SLIDE_TRANSITIONS)[number];
+/** Seconds between pictures: 0 (by hand) or this range (src/config.rs `SLIDESHOW_INTERVALS`). */
+export const SLIDESHOW_MIN_SECS = 2;
+export const SLIDESHOW_MAX_SECS = 600;
+
+/** The picture viewer's slideshow (src/config.rs `SlideshowSettings`). */
+export interface SlideshowSettings {
+  /** Next picture every this many seconds; 0 = only when the remote says so. */
+  interval_secs: number;
+  /** After the last picture the first again (and back from the first to the last). */
+  endless: boolean;
+  /** Random order (the chosen picture first). */
+  shuffle: boolean;
+  transition: SlideTransition;
+  /** Slow zoom and pan over each picture ("Ken Burns" effect). */
+  ken_burns: boolean;
+}
+
+function validateSlideshow(input: unknown, where: string): SlideshowSettings | string {
+  if (!isObject(input)) return `${where}: must be an object`;
+  const extra = unknownKey(input, ["interval_secs", "endless", "shuffle", "transition", "ken_burns"], where);
+  if (extra) return extra;
+  const slideshow = newHomeScreen("x", "x").slideshow;
+  if (input.interval_secs !== undefined) {
+    const n = input.interval_secs;
+    if (typeof n !== "number" || !Number.isInteger(n) || (n !== 0 && (n < SLIDESHOW_MIN_SECS || n > SLIDESHOW_MAX_SECS))) {
+      return `${where}.interval_secs must be 0 (by hand) or ${SLIDESHOW_MIN_SECS} to ${SLIDESHOW_MAX_SECS} seconds`;
+    }
+    slideshow.interval_secs = n;
+  }
+  for (const key of ["endless", "shuffle", "ken_burns"] as const) {
+    if (input[key] === undefined) continue;
+    if (typeof input[key] !== "boolean") return `${where}.${key}: must be true or false`;
+    slideshow[key] = input[key];
+  }
+  if (input.transition !== undefined) {
+    if (!(SLIDE_TRANSITIONS as readonly unknown[]).includes(input.transition)) {
+      return `${where}.transition must be one of ${SLIDE_TRANSITIONS.join(", ")}`;
+    }
+    slideshow.transition = input.transition as SlideTransition;
+  }
+  return slideshow;
+}
 /** A stored program / emulator tile picture: like a wallpaper's name, without AVIF. */
 export const TILE_IMAGE_NAME = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
 
@@ -315,6 +360,7 @@ export interface HomeScreen {
   programs: ProgramSettings[];
   emulators: EmulatorSettings[];
   games: GameSettings;
+  slideshow: SlideshowSettings;
   /** TV channels of the built-in list (assets/broadcast/channels.json), by id, in this order. */
   tv: string[];
   /** Radio stations of the built-in list, by id, in this order. */
@@ -353,6 +399,7 @@ export function newHomeScreen(id: string, name: string): HomeScreen {
     programs: [],
     emulators: [],
     games: { pong: { enabled: false, computer_level: "normal", points_to_win: 7 }, bricks: { enabled: false, lives: 5, sound: false }, blocks: { enabled: false, start_level: 0, sound: false }, dodger: { enabled: false, sound: false, music: false } },
+    slideshow: { interval_secs: 0, endless: false, shuffle: false, transition: "none", ken_burns: false },
     tv: [],
     radio: [],
     limits: [],
@@ -1075,7 +1122,7 @@ export function validateConfig(input: unknown): Validation {
   for (const [i, raw] of list.entries()) {
     const at = `home_screens[${i}]`;
     if (!isObject(raw)) return { ok: false, error: `${at}: must be an object` };
-    const extra = unknownKey(raw, ["id", "name", "default", "home", "discs", "folders", "websites", "programs", "emulators", "games", "tv", "radio", "limits"], at);
+    const extra = unknownKey(raw, ["id", "name", "default", "home", "discs", "folders", "websites", "programs", "emulators", "games", "slideshow", "tv", "radio", "limits"], at);
     if (extra) return { ok: false, error: extra };
     const idName = checkIdAndName(raw.id, raw.name);
     if (idName) return { ok: false, error: `${at}: ${idName}` };
@@ -1094,6 +1141,11 @@ export function validateConfig(input: unknown): Validation {
       const rules = validateLimits(raw.limits, `${at}.limits`);
       if (typeof rules === "string") return { ok: false, error: rules };
       screen.limits = rules;
+    }
+    if (raw.slideshow !== undefined) {
+      const slideshow = validateSlideshow(raw.slideshow, `${at}.slideshow`);
+      if (typeof slideshow === "string") return { ok: false, error: slideshow };
+      screen.slideshow = slideshow;
     }
     for (const field of ["tv", "radio"] as const) {
       if (raw[field] === undefined) continue;

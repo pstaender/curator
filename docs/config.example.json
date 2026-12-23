@@ -86,6 +86,13 @@
           "music": true
         }
       },
+      "slideshow": {
+        "interval_secs": 8,
+        "endless": true,
+        "shuffle": false,
+        "transition": "fade",
+        "ken_burns": true
+      },
       "tv": ["kika", "das-erste", "zdf"],
       "radio": ["maus", "wdr-5"],
       "limits": [

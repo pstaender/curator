@@ -16,9 +16,9 @@ const MAX_DIGITS: usize = 8;
 
 /// Unlock choices after a correct PIN: minutes (`None` = rest of today).
 pub const UNLOCK_CHOICES: [(&str, Option<u32>); 6] = [
-    (crate::tr_noop!("15 more minutes"), Some(15)),
-    (crate::tr_noop!("30 more minutes"), Some(30)),
-    (crate::tr_noop!("45 more minutes"), Some(45)),
+    (crate::tr_noop!("15 min"), Some(15)),
+    (crate::tr_noop!("30 min"), Some(30)),
+    (crate::tr_noop!("45 min"), Some(45)),
     (crate::tr_noop!("1 more hour"), Some(60)),
     (crate::tr_noop!("2 more hours"), Some(120)),
     (crate::tr_noop!("Rest of today"), None),
