@@ -8,8 +8,9 @@
 #     app menu, Alt+Tab or notifications) and makes it this account's default session,
 #   - runs the admin panel as a systemd user service on port 8787 (reachable from the home
 #     network; port/address: admin-server.json, see README), also while nobody is logged in.
-#   - with the firewall (ufw) on: asks whether to open the admin panel's and AirPlay's ports
-#     (scripts/firewall.sh; otherwise it shows the commands at the end).
+#   - with the firewall (ufw) on: asks whether to open the admin panel's and AirPlay's ports,
+#     for the local network or any network (scripts/firewall.sh; otherwise it shows the
+#     commands at the end).
 #
 # Recommended: a separate account without admin rights for the media center, e.g.
 #   sudo adduser tv && scripts/install.sh --user tv     (run from your own admin account)
@@ -22,7 +23,7 @@
 #   --user NAME      the media center account (default: the current user); building and
 #                    sudo happen as the current user
 #   --yes            don't ask for confirmation (with ufw on: opens the admin panel's and
-#                    AirPlay's ports without asking)
+#                    AirPlay's ports for the local network without asking)
 #   --no-makemkv     no Blu-ray support (don't build MakeMKV)
 #   --skip-packages  don't run scripts/setup.sh (packages and MakeMKV are already installed)
 #   --update         only rebuild and replace the installed media center, website window and
@@ -374,10 +375,13 @@ target_systemctl restart "$SERVICE_NAME" ||
 # ---------------------------------------------------------------------------- firewall
 
 # With ufw on, the admin panel and AirPlay can't be reached from other devices until their
-# ports are open: ask (scripts/firewall.sh, any network). --yes opens them; without a
-# terminal, or when the answer is no, the command to do it later is shown at the end.
-# --update asks nothing: it only shows the commands for ports that aren't open.
+# ports are open: ask whether to open them, and for whom (scripts/firewall.sh): only the
+# local network (the ranges found now) or any network. --yes opens them for the local
+# network; without a terminal, or when the answer is no, the command to do it later is
+# shown at the end. --update asks nothing: it only shows the commands for ports that
+# aren't open.
 FIREWALL_HINTS=()
+FIREWALL_FROM=local
 # A setting of admin-server.json (if there is one), read as text: "port": 8787, "host": "…".
 admin_setting() {
     as_target sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}[:space:]]*\).*/\1/p" \
@@ -389,7 +393,7 @@ ADMIN_HOST="$(admin_setting host)"
 ask_open_port() { # kind, question, [port]
     local kind="$1" question="$2" port="${3:-}" answer=""
     "$REPO/scripts/firewall.sh" missing "$kind" || return 0 # ufw off, or already open
-    local later="scripts/firewall.sh open $kind${port:+ $port}"
+    local later="scripts/firewall.sh open $kind${port:+ $port} --local   (or --any)"
     if [[ $UPDATE -eq 1 ]]; then
         FIREWALL_HINTS+=("$later")
         return 0
@@ -402,7 +406,7 @@ ask_open_port() { # kind, question, [port]
         answer="${answer:-yes}"
     fi
     if [[ $answer =~ ^([yY]|[yY][eE][sS]|[jJ]|[jJ][aA])$ ]]; then
-        "$REPO/scripts/firewall.sh" open "$kind" ${port:+"$port"} || {
+        "$REPO/scripts/firewall.sh" open "$kind" ${port:+"$port"} "--$FIREWALL_FROM" || {
             warn "could not change ufw"
             FIREWALL_HINTS+=("$later")
         }
@@ -410,10 +414,31 @@ ask_open_port() { # kind, question, [port]
         FIREWALL_HINTS+=("$later")
     fi
 }
+# Who may connect: asked once, before the ports (only if one of them is still closed).
+ask_firewall_from() {
+    local nets answer=""
+    nets="$("$REPO/scripts/firewall.sh" networks | tr '\n' ' ')"
+    [[ $ASSUME_YES -eq 0 && -t 0 ]] || return 0 # --yes: the local network
+    cat <<EOT
+
+The firewall (ufw) is on. Who may connect to the admin panel and AirPlay?
+  1) only this local network: ${nets:-(none found: not connected?)}
+     (run scripts/firewall.sh open … again if the computer moves to another network)
+  2) any network (works everywhere; for a computer behind a home router, not one that
+     is reachable from the internet directly)
+EOT
+    read -r -p "Choose 1 or 2 [1]: " answer
+    [[ $answer == 2 ]] && FIREWALL_FROM=any
+    return 0
+}
+if [[ $UPDATE -eq 0 ]] && "$REPO/scripts/firewall.sh" active &&
+    { "$REPO/scripts/firewall.sh" missing admin || "$REPO/scripts/firewall.sh" missing airplay; }; then
+    ask_firewall_from
+fi
 if "$REPO/scripts/firewall.sh" active; then
     # Not when the admin panel only listens on this computer.
     if [[ $ADMIN_HOST != 127.* && $ADMIN_HOST != localhost && $ADMIN_HOST != ::1 ]]; then
-        ask_open_port admin "The firewall (ufw) is on. Open the admin panel's port $ADMIN_PORT, so parents can use it from their phone or laptop?" "$ADMIN_PORT"
+        ask_open_port admin "Open the admin panel's port $ADMIN_PORT, so parents can use it from their phone or laptop?" "$ADMIN_PORT"
     fi
     ask_open_port airplay "Open the AirPlay ports (TCP 7000, 7001, 7100; UDP 6000, 6001, 7011; mDNS 5353), so iPhones, iPads and Macs can find the TV?"
 fi

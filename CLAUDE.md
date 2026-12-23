@@ -776,7 +776,7 @@ scripts/
   install.sh      kiosk install for the current account (cage session, admin service)
   uninstall.sh    undoes install.sh (--purge: also settings and data)
   remote-access.sh  udev rule: read access to the remote only (for src/remote.rs)
-  firewall.sh     ufw rules for the admin panel and AirPlay (any network)
+  firewall.sh     ufw rules for the admin panel and AirPlay (local or any network)
   config.rs       config.json: types, validation, load/reload (fail closed)
   control.rs      control socket for the admin interface (reload/status)
 web/              curator-web: locked-down fullscreen browser window (WebKitGTK via wry),
@@ -962,15 +962,20 @@ Before you consider a change done, run the formatter, linter and tests for every
   screen or during calibration). The admin tab warns while that rule is missing
   (`remotePowerFree` in `/api/status`).
 - **Firewall (`scripts/firewall.sh`, ufw only):** `open airplay` (the AirPlay ports plus
-  mDNS UDP 5353), `open admin [PORT]` (the admin panel, default 8787), `close
-  [airplay|admin|all]`, `active`, `missing <kind>`. Network agnostic (decided): any
-  source address, IPv4 and IPv6 (one rule per port list; ufw adds the v6 twin), so it
-  works on every network; meant for computers behind a home router. Rules carry the comments
+  mDNS UDP 5353), `open admin [PORT]` (the admin panel, default 8787), each with
+  `--local` or `--any` (required); `close [airplay|admin|all]`, `networks`, `active`,
+  `missing <kind>`. `--local`: the networks the computer is in now, from the kernel's
+  routes (`ip -4 route show scope link`, `ip -6 route show proto kernel`) of real
+  interfaces only (`/sys/class/net/<if>/device`, or the default route's; not container /
+  VM bridges, not link-down), IPv6 link-local as fe80::/10; a snapshot, so run `open`
+  again after moving to another network. `--any`: any source address, IPv4 and IPv6 (ufw
+  adds the v6 twin), for computers behind a home router. Rules carry the comments
   "curator AirPlay" / "curator admin panel", and close deletes exactly those (by number,
-  highest first); open replaces them. `install.sh` asks for each (only while ufw is active
-  and the rules are missing; admin not when `admin-server.json` sets a loopback host; the
-  port is read from it): `--yes` opens, no answer / no terminal / no shows the commands at
-  the end; `--update` asks nothing and only shows them. `uninstall.sh` runs `close all`.
+  highest first); open replaces them. `install.sh` asks once who may connect (1 = local
+  network, the default; 2 = any) and then for each port (only while ufw is active and the
+  rules are missing; admin not when `admin-server.json` sets a loopback host; the port is
+  read from it): `--yes` opens for the local network; no terminal / no shows the commands
+  at the end; `--update` asks nothing and only shows them. `uninstall.sh` runs `close all`.
 - **Installer / setup script:** autologin works differently per display manager (GDM, SDDM,
   LightDM). Handle that in a setup script that supports all three, not in the app, so the app
   itself stays desktop-agnostic.
