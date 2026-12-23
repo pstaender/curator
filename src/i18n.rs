@@ -432,6 +432,18 @@ const DE: &[(&str, &str)] = &[
     ),
     // AirPlay
     ("AirPlay off", "AirPlay aus"),
+    ("AirPlay", "AirPlay"),
+    ("AirPlay from {name}", "AirPlay von {name}"),
+    ("Hide", "Ausblenden"),
+    ("Turn AirPlay off", "AirPlay ausschalten"),
+    (
+        "Back: hide the card, the music keeps playing",
+        "Zurück: Karte ausblenden, die Musik läuft weiter",
+    ),
+    (
+        "AirPlay: “{title}” is playing (OK: show)",
+        "AirPlay: „{title}“ läuft (OK: anzeigen)",
+    ),
     (
         "AirPlay on: “{name}” can be chosen on an iPhone, iPad or Mac",
         "AirPlay an: „{name}“ kann auf einem iPhone, iPad oder Mac gewählt werden",

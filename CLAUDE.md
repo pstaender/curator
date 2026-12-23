@@ -150,7 +150,22 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   install `uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad avahi-daemon`).
   Fixed ports with `-p` (UxPlay picks random ones otherwise): TCP 7000/7001/7100, UDP
   6000/6001/7011 (firewall: see "Firewall" below).
-  Not yet checked with a real iPhone or under cage.
+  **Song card (audio only):** UxPlay prints a song's metadata after
+  "====Audio Metadata====" ("Title: ", "Artist: ", "Album: "; `State::track`, a new
+  header starts a new song, gone when connections drop to 0; songs are not logged) and
+  writes the cover to `$XDG_CACHE_HOME/curator/airplay/cover` (`-ca`, removed at start; read
+  after its "coverart size … written" line, decoded in the reader thread, the 1-pixel
+  placeholder ignored). `App::airplay_card` shows them as a card over the home screen,
+  folder browser, favorites, music and radio (not over games, pictures, search or open
+  menus; not while mirroring); it takes all input while shown: "Hide" (also Back or a
+  click beside it; the music goes on and the menus can be used) and "Turn AirPlay off".
+  Hidden until the client disconnects; OK on the AirPlay button shows it again. UxPlay
+  lines with error / failed / could not go to our log as warnings. A restart / exit stops
+  UxPlay and waits for it (`AirPlay::stop_now` in `stop_all_now`): the `exec` kept the old
+  UxPlay running, so the new one failed with "Error initialising socket 98" (ports in use)
+  and nothing was received. That message (or "Is another instance") marks it broken:
+  stopped, tried again after 30 s.
+  Audio checked with a MacBook (connects); mirroring not seen yet.
 - **Usage statistics (implemented, `statistics` in config.json, `src/stats.rs`, admin:
   Parental control → Usage):** off by default. `Recorder::update` every frame with "what is
   in front" (`App::current_activity`: disc, video file, music track, pictures folder,

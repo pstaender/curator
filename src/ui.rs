@@ -920,6 +920,7 @@ pub struct Inputs {
 }
 
 /// Keys pressed this frame.
+#[derive(Default)]
 struct Keys {
     enter: bool,
     back: bool,
@@ -1152,6 +1153,13 @@ pub struct App {
     airplay_on: bool,
     /// UxPlay is installed: the AirPlay button is shown.
     airplay_installed: bool,
+    /// The card with the song playing over AirPlay was hidden (until the client leaves;
+    /// OK on the AirPlay button shows it again).
+    airplay_card_hidden: bool,
+    /// The card's selected button (0 = hide, 1 = AirPlay off).
+    airplay_card_selected: usize,
+    /// The song's cover as a texture, with the number of the picture it was made from.
+    airplay_cover: Option<(u64, egui::TextureHandle)>,
     /// Usage time and lock state (shared with the control socket).
     tracker: SharedTracker,
     /// The lock screen, while locked.
@@ -1285,6 +1293,9 @@ impl App {
             airplay: crate::airplay::AirPlay::default(),
             airplay_on: false,
             airplay_installed: crate::airplay::installed(),
+            airplay_card_hidden: false,
+            airplay_card_selected: 0,
+            airplay_cover: None,
             tracker,
             lock: None,
             last_tick: Instant::now(),
@@ -3113,6 +3124,8 @@ impl App {
     fn stop_all_now(&mut self) {
         self.stats.finish(chrono::Local::now().timestamp());
         self.stop_screensaver();
+        // A restart `exec`s: a UxPlay still running would keep the AirPlay ports.
+        self.airplay.stop_now();
         match std::mem::replace(&mut self.screen, Screen::Home) {
             Screen::Playing { mut child, .. } => {
                 stop_child(&mut child);
@@ -3338,6 +3351,203 @@ impl App {
         let ctx = self.ctx.clone();
         self.airplay
             .ensure(want, &name, move || ctx.request_repaint());
+        // The next client's music shows its card again.
+        if !self.airplay.running() || !self.airplay.connected() {
+            self.airplay_card_hidden = false;
+            self.airplay_card_selected = 0;
+            self.airplay_cover = None;
+        }
+    }
+
+    /// The song playing over AirPlay, while UxPlay runs.
+    fn airplay_track(&self) -> Option<crate::airplay::Track> {
+        if !self.airplay.running() {
+            return None;
+        }
+        self.airplay.state().playing().cloned()
+    }
+
+    /// Show the AirPlay song card over this screen? Over the menus only: not over games,
+    /// the picture viewer, the search (it reads typing) or a menu that is open.
+    fn airplay_card_shown(&self) -> bool {
+        !self.airplay_card_hidden
+            && matches!(
+                self.screen,
+                Screen::Home
+                    | Screen::Browse(_)
+                    | Screen::Favorites(_)
+                    | Screen::Music(_)
+                    | Screen::Radio(_)
+            )
+            && self.airplay_track().is_some()
+    }
+
+    /// The card with the song an iPhone (iPad, Mac) plays over AirPlay: cover, title,
+    /// artist, album; "Hide" (Back too: the music goes on, the menus can be used) and
+    /// "Turn AirPlay off". It takes all input while shown.
+    fn airplay_card(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        s: f32,
+        keys: &Keys,
+    ) {
+        let Some(track) = self.airplay_track() else {
+            return;
+        };
+        let client = self.airplay.state().client;
+        painter.rect_filled(screen_rect, 0.0, theme::scrim(170));
+        // Clicks next to the card hide it, and never reach the screen below.
+        let outside = ui.interact(
+            screen_rect,
+            ui.make_persistent_id("airplay-card-scrim"),
+            Sense::click(),
+        );
+        let panel = Rect::from_center_size(screen_rect.center(), Vec2::new(1180.0 * s, 560.0 * s));
+        let radius = CornerRadius::same((28.0 * s) as u8);
+        theme::fill_box(painter, panel, radius, theme::tile());
+        let on_panel = ui.interact(panel, ui.make_persistent_id("airplay-card"), Sense::click());
+
+        // Cover (or a music note while there is none).
+        let cover_rect =
+            Rect::from_min_size(panel.min + Vec2::splat(60.0 * s), Vec2::splat(440.0 * s));
+        match self.airplay.cover() {
+            Some((serial, picture)) => {
+                if self
+                    .airplay_cover
+                    .as_ref()
+                    .is_none_or(|(n, _)| *n != serial)
+                {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [picture.width, picture.height],
+                        &picture.rgba,
+                    );
+                    let texture =
+                        ui.ctx()
+                            .load_texture("airplay-cover", image, egui::TextureOptions::LINEAR);
+                    self.airplay_cover = Some((serial, texture));
+                }
+            }
+            None => self.airplay_cover = None,
+        }
+        let cover_radius = CornerRadius::same((18.0 * s) as u8);
+        if let Some((_, texture)) = &self.airplay_cover {
+            let size = texture.size_vec2();
+            let scale = (cover_rect.width() / size.x).min(cover_rect.height() / size.y);
+            let rect = Rect::from_center_size(cover_rect.center(), size * scale);
+            painter.add(
+                egui::epaint::RectShape::filled(rect, cover_radius, Color32::WHITE).with_texture(
+                    texture.id(),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                ),
+            );
+        } else {
+            painter.rect_filled(cover_rect, cover_radius, theme::row());
+            paint_entry_icon(painter, EntryKind::Audio, cover_rect.center(), 110.0 * s);
+        }
+
+        // Texts, right of the cover.
+        let left = cover_rect.max.x + 60.0 * s;
+        let width = panel.max.x - 60.0 * s - left;
+        let mut y = panel.min.y + 80.0 * s;
+        let mut line = |text: &str, size: f32, color: Color32, gap: f32| {
+            let font = FontId::proportional(size * s);
+            painter.text(
+                Pos2::new(left, y),
+                Align2::LEFT_TOP,
+                fit_text(painter, text, &font, width),
+                font,
+                color,
+            );
+            y += (size + gap) * s;
+        };
+        let from = match &client {
+            Some(name) => tr!("AirPlay from {name}", name = name),
+            None => tr!("AirPlay").to_string(),
+        };
+        line(&from, 24.0, theme::text_dim(), 26.0);
+        if let Some(title) = &track.title {
+            line(title, 50.0, theme::text(), 22.0);
+        }
+        if let Some(artist) = &track.artist {
+            line(artist, 34.0, theme::text(), 16.0);
+        }
+        if let Some(album) = &track.album {
+            line(album, 28.0, theme::text_dim(), 16.0);
+        }
+
+        // Buttons: Hide, Turn AirPlay off.
+        if keys.left || keys.up {
+            self.airplay_card_selected = 0;
+        }
+        if keys.right || keys.down {
+            self.airplay_card_selected = 1;
+        }
+        let labels = [tr!("Hide"), tr!("Turn AirPlay off")];
+        let button_w = (width - 30.0 * s) / 2.0;
+        let mut clicked = None;
+        for (i, label) in labels.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                Pos2::new(
+                    left + i as f32 * (button_w + 30.0 * s),
+                    cover_rect.max.y - 90.0 * s,
+                ),
+                Vec2::new(button_w, 90.0 * s),
+            );
+            let selected = self.airplay_card_selected == i;
+            let fill = if selected {
+                theme::accent()
+            } else {
+                theme::row()
+            };
+            theme::fill_box(painter, rect, CornerRadius::same((14.0 * s) as u8), fill);
+            let font = FontId::proportional(30.0 * s);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                fit_text(painter, label, &font, rect.width() - 30.0 * s),
+                font,
+                theme::on(selected),
+            );
+            let response = ui.interact(
+                rect,
+                ui.make_persistent_id(("airplay-card-button", i)),
+                Sense::click(),
+            );
+            if response.hovered() {
+                self.airplay_card_selected = i;
+            }
+            if response.clicked() {
+                clicked = Some(i);
+            }
+        }
+        painter.text(
+            Pos2::new(panel.center().x, panel.max.y + 40.0 * s),
+            Align2::CENTER_CENTER,
+            tr!("Back: hide the card, the music keeps playing"),
+            FontId::proportional(22.0 * s),
+            theme::text_dim(),
+        );
+        let _ = on_panel; // only there so clicks on the card don't count as outside
+        let choice = clicked
+            .or((keys.enter && !self.just_opened()).then_some(self.airplay_card_selected))
+            .or((keys.back || outside.clicked()).then_some(0));
+        match choice {
+            Some(0) => {
+                log::info!("AirPlay card hidden");
+                self.airplay_card_hidden = true;
+                self.wait_release = true;
+            }
+            Some(_) => {
+                log::info!("AirPlay switched off (card)");
+                self.airplay_on = false;
+                self.wait_release = true;
+                self.sync_airplay();
+            }
+            None => {}
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(500));
     }
 
     fn keep_player_in_front(&mut self) {
@@ -4473,20 +4683,28 @@ impl eframe::App for App {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
 
+        // The AirPlay song card takes the input; the screen below is drawn without any.
+        let card = self.airplay_card_shown();
+        let card_keys = Keys::default();
+        let all_keys = keys;
+        let keys = if card { &card_keys } else { &all_keys };
         match self.screen {
-            Screen::Browse(_) => self.browse_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Picture(_) => self.picture_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Music(_) => self.music_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Radio(_) => self.radio_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Search(_) => self.search_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Favorites(_) => self.favorites_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::FileMenu(_) => self.file_menu_screen(ui, &painter, screen_rect, s, &keys),
-            Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, &keys, nav),
-            Screen::Bricks(_) => self.bricks_screen(ui, &painter, screen_rect, s, &keys, nav),
-            Screen::Blocks(_) => self.blocks_screen(ui, &painter, screen_rect, s, &keys, nav),
-            Screen::Dodger(_) => self.dodger_screen(ui, &painter, screen_rect, s, &keys, nav),
-            _ => self.home_screen(ui, &painter, screen_rect, s, &keys),
+            Screen::Browse(_) => self.browse_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Picture(_) => self.picture_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Music(_) => self.music_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Radio(_) => self.radio_screen(ui, &painter, screen_rect, s, keys),
+            Screen::VideoChoose(_) => self.video_choose_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Search(_) => self.search_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Favorites(_) => self.favorites_screen(ui, &painter, screen_rect, s, keys),
+            Screen::FileMenu(_) => self.file_menu_screen(ui, &painter, screen_rect, s, keys),
+            Screen::Pong(_) => self.pong_screen(ui, &painter, screen_rect, s, keys, nav),
+            Screen::Bricks(_) => self.bricks_screen(ui, &painter, screen_rect, s, keys, nav),
+            Screen::Blocks(_) => self.blocks_screen(ui, &painter, screen_rect, s, keys, nav),
+            Screen::Dodger(_) => self.dodger_screen(ui, &painter, screen_rect, s, keys, nav),
+            _ => self.home_screen(ui, &painter, screen_rect, s, keys),
+        }
+        if card {
+            self.airplay_card(ui, &painter, screen_rect, s, &all_keys);
         }
         self.paint_time_warning(&painter, screen_rect, s);
     }
@@ -4855,7 +5073,15 @@ impl App {
             let problem = self.airplay.state().problem;
             paint_airplay_button(ui.painter(), rect, focused, self.airplay_on, s);
             if focused || response.hovered() {
+                let playing = self.airplay_track();
                 let text = match (&problem, self.airplay_on) {
+                    _ if playing.is_some() && self.airplay_card_hidden => tr!(
+                        "AirPlay: “{title}” is playing (OK: show)",
+                        title = playing
+                            .as_ref()
+                            .and_then(|t| t.title.clone().or_else(|| t.artist.clone()))
+                            .unwrap_or_default()
+                    ),
                     (Some(_), true) => tr!("AirPlay can't start (see the log)").to_string(),
                     (_, true) => tr!(
                         "AirPlay on: “{name}” can be chosen on an iPhone, iPad or Mac",
@@ -4876,6 +5102,14 @@ impl App {
                 && (response.clicked()
                     || (self.top_focus == Some(TopButton::AirPlay) && keys.enter))
             {
+                if self.airplay_card_hidden && self.airplay_track().is_some() {
+                    // While music plays: show its card again (it has "Turn AirPlay off").
+                    self.airplay_card_hidden = false;
+                    self.airplay_card_selected = 0;
+                    self.screen_since = Instant::now();
+                    self.ctx.request_repaint();
+                    return;
+                }
                 self.airplay_on = !self.airplay_on;
                 log::info!(
                     "AirPlay switched {}",
