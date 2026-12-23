@@ -873,6 +873,8 @@ pub struct App {
     /// Connected gamepads, and when the game was last advanced.
     pads: Pads,
     pong_tick: Instant,
+    /// The screen in physical pixels (last frame), for a program's own X server.
+    screen_px: [u32; 2],
     /// When the mouse was last used (the cursor hides in games).
     last_mouse: Instant,
     /// The home screen shown (to notice a switch), the usage statistics, and what the
@@ -991,6 +993,7 @@ impl App {
             inhibitor: inhibit::Inhibitor::spawn(),
             pads: Pads::default(),
             pong_tick: Instant::now(),
+            screen_px: [1920, 1080],
             last_mouse: Instant::now(),
             shown_screen: String::new(),
             stats: Default::default(),
@@ -1040,6 +1043,7 @@ impl App {
     fn paint_background(&mut self, ctx: &egui::Context, painter: &egui::Painter, screen: Rect) {
         let home = self.config().0.home;
         let px = screen.size() * ctx.pixels_per_point();
+        self.screen_px = [px.x.round().max(1.0) as u32, px.y.round().max(1.0) as u32];
         // Never more than 4K: the texture would only cost memory.
         let shrink = (3840.0 / px.x).min(2160.0 / px.y).min(1.0);
         let wanted = home.wallpaper.map(|file| WallpaperKey {
@@ -3605,7 +3609,7 @@ impl App {
 
     /// Start a registered program; the "Playing" screen supervises it like a player.
     fn open_program(&mut self, program: &crate::config::ProgramSettings) {
-        let mut cmd = player::program_command(program);
+        let mut cmd = player::program_command(program, self.screen_px);
         log::info!("starting program {}: {cmd:?}", program.id);
         self.playing_activity = Some(Activity::new(
             Category::Program,

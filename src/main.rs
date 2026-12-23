@@ -42,6 +42,7 @@ mod ui;
 mod usage;
 mod volume;
 mod wallpaper;
+mod x11;
 
 use std::sync::{Arc, Mutex};
 
@@ -52,6 +53,12 @@ fn main() -> eframe::Result {
         env_logger::Env::default().default_filter_or("warn,curator=info"),
     )
     .init();
+
+    // A registered program in its own X server (`player::program_command`).
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == x11::SESSION_FLAG) {
+        std::process::exit(x11::run_session(&args[2..]));
+    }
 
     // Started by a kiosk loop that outlived its session: don't show up in the next one.
     if store::started_by_orphaned_kiosk(std::path::Path::new("/proc"), std::process::id()) {

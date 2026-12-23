@@ -262,11 +262,31 @@ pub fn radio_command(url: &str, ipc_socket: &Path, cache_dir: Option<&Path>) -> 
     cmd
 }
 
-/// The games' music: mpv without a window, the tunes in random order, looping. It ends with
-/// the thread that starts it (parent-death signal), so a crashed media center can't leave
-/// music playing.
-pub fn program_command(program: &crate::config::ProgramSettings) -> Command {
-    let mut cmd = Command::new(&program.command);
+/// A registered program: its command and arguments as they are, never through a shell.
+/// In the kiosk (Wayland, no X11) it runs in an X server of its own (`x11.rs`), so X11-only
+/// programs work too.
+/// `screen`: its size in pixels.
+pub fn program_command(program: &crate::config::ProgramSettings, screen: [u32; 2]) -> Command {
+    program_command_via(program, crate::x11::session_program(), screen)
+}
+
+/// `x11_session`: ourselves, to start it in its own X server; `None`: directly.
+fn program_command_via(
+    program: &crate::config::ProgramSettings,
+    x11_session: Option<std::ffi::OsString>,
+    screen: [u32; 2],
+) -> Command {
+    let mut cmd = match x11_session {
+        Some(curator) => {
+            let mut cmd = Command::new(curator);
+            cmd.arg(crate::x11::SESSION_FLAG)
+                .arg(format!("{}x{}", screen[0], screen[1]))
+                .arg("--")
+                .arg(&program.command);
+            cmd
+        }
+        None => Command::new(&program.command),
+    };
     cmd.args(&program.args);
     if let Some(dir) = &program.working_dir {
         cmd.current_dir(dir);
@@ -770,9 +790,25 @@ mod tests {
     fn programs_start_as_registered_without_a_shell() {
         let mut p = program("/opt/my game/run", &["$(reboot)", "a b; c"]);
         p.working_dir = Some("/opt/my game".into());
-        let cmd = program_command(&p);
+        let cmd = program_command_via(&p, None, [1920, 1080]);
         assert_eq!(cmd.get_program(), "/opt/my game/run");
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["$(reboot)", "a b; c"]);
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("/opt/my game")));
+
+        // In the kiosk: through our own X server, the program and arguments unchanged.
+        let cmd = program_command_via(&p, Some("/opt/curator/bin/curator".into()), [3840, 2160]);
+        assert_eq!(cmd.get_program(), "/opt/curator/bin/curator");
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [
+                crate::x11::SESSION_FLAG,
+                "3840x2160",
+                "--",
+                "/opt/my game/run",
+                "$(reboot)",
+                "a b; c"
+            ]
+        );
         assert_eq!(cmd.get_current_dir(), Some(Path::new("/opt/my game")));
     }
 
@@ -781,10 +817,13 @@ mod tests {
         let file = std::env::temp_dir().join(format!("curator-group-{}", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let script = "sleep 60 & echo $! > \"$0\".tmp; mv \"$0\".tmp \"$0\"; wait";
-        let mut child =
-            program_command(&program("/bin/sh", &["-c", script, file.to_str().unwrap()]))
-                .spawn()
-                .unwrap();
+        let mut child = program_command_via(
+            &program("/bin/sh", &["-c", script, file.to_str().unwrap()]),
+            None,
+            [1920, 1080],
+        )
+        .spawn()
+        .unwrap();
         let mut grandchild = String::new();
         for _ in 0..200 {
             grandchild = std::fs::read_to_string(&file).unwrap_or_default();

@@ -704,6 +704,7 @@ src/
   inhibit.rs      keeps the computer from blanking the screen (D-Bus inhibit)
   blocks.rs       Block Stacker (rules, 2 players, drawing)
   highscores.rs   the games' high score lists and name entry
+  x11.rs          own Xwayland + tiny window manager for registered programs in the kiosk
   stats.rs        usage statistics (what was used when; day files, pruning)
   sound.rs        game sounds (generated WAV files, played with pw-play / paplay / aplay)
   music.rs        game music: MIDI reader, chip-style synth, looping with mpv
@@ -934,7 +935,15 @@ Before you consider a change done, run the formatter, linter and tests for every
 - **No X11 in the kiosk:** cage 0.1.5 (Ubuntu 24.04) segfaults in `wl_list_remove` as soon as
   any X11 client closes (even `xeyes`), which ends the session. So `curator-kiosk` unsets
   `DISPLAY` and the media center, mpv, VLC, DOSBox, RetroArch and the website window use
-  Wayland. A registered X11-only program can't start there. VLC's window is Qt's
+  Wayland. **Registered programs** get an X server of their own (`src/x11.rs`, needed by
+  X11-only games, e.g. Godot 3): in a Wayland session without `DISPLAY`,
+  `player::program_command` starts `curator --x11-session <W>x<H> -- <command> <args>`
+  (process renamed `curator-x11`, so the admin panel doesn't count it as a media center):
+  a rootful `Xwayland -fullscreen -geometry <screen>` (only one Wayland window to cage, so
+  its X11 crash isn't hit; checked headless), cookie in `$XDG_RUNTIME_DIR/curator-x11-<pid>.auth`
+  (0600, `XAUTHORITY`), a minimal window manager in that process (x11rb: every window fills
+  the screen and gets the focus, dialogs centered, EWMH fullscreen announced), then the
+  program with `DISPLAY` set; server and cookie go when it exits. VLC's window is Qt's
   (`qtwayland5`, installed by `install.sh`, also on `--update`; its own Wayland window plugin
   doesn't start under cage) and it runs without hardware decoding (`--avcodec-hw=none
   --glconv=none`: the probe crashed in libva-wayland). Reproduce without a screen: `WLR_BACKENDS=headless WLR_RENDERER=pixman
