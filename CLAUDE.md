@@ -136,8 +136,10 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   the config, **no PIN** (decided). While on, UxPlay runs unless the lock screen, the exit
   PIN, a player/website/program or the remote/gamepad setup is in front
   (`App::sync_airplay`, from `poll_background`, so also while covered); it is restarted
-  30 s after a crash. Name: the home screen's title (`network_name`), `-nh -fs -d`,
-  `-vs waylandsink` without X11; `UXPLAYRC` = an empty file in
+  30 s after a crash. Name: the home screen's title (`network_name`), `-nh -d -vsync no` (frames shown as they arrive: UxPlay's advice for a Mac's screen),
+  `-vs waylandsink` without X11 (then no `-fs`: waylandsink's `fullscreen` fails under cage
+  with "Window has no size set" and ends the session, sound too; a Mac's Apple Music
+  starts a video session as well; cage makes the window fullscreen anyway), else `-fs`; `UXPLAYRC` = an empty file in
   `$XDG_CACHE_HOME/curator/airplay/` (no `~/.uxplayrc`; no `-key`/`-reg`/`-dacp` files).
   Connections come from its log on stdout (line-buffered via `stdbuf -oL`): "Open
   connections: N" (debug level only, hence `-d`), "connection request from <name> (…)",

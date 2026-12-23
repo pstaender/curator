@@ -184,12 +184,22 @@ fn find(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The network name: the home screen's title, cleaned for mDNS.
+/// The network name: the home screen's title, cleaned for mDNS and Apple's devices:
+/// letters (also ä, é, …), digits, spaces and plain punctuation only. Emoji and other
+/// symbols go ("Medienzeit 🚀" → "Medienzeit"): suspected when Apple Music on a Mac connected
+/// but never sent any sound. Runs of spaces become one.
 pub fn network_name(title: &str) -> String {
-    let mut name: String = title
+    let kept: String = title
         .chars()
-        .filter(|c| !c.is_control() && *c != '.')
+        .map(|c| {
+            if c.is_alphanumeric() || "&'-_()+,!?".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
+    let mut name = kept.split_whitespace().collect::<Vec<_>>().join(" ");
     while name.len() > MAX_NAME_BYTES {
         name.pop();
     }
@@ -213,17 +223,25 @@ pub fn command(name: &str, rc_file: &Path, cover_file: &Path, wayland: bool) -> 
     };
     // `-p`: the fixed ports (TCP 7000, 7001, 7100; UDP 6000, 6001, 7011), which
     // `scripts/firewall.sh open airplay` opens in ufw; without it UxPlay picks random ones.
+    // `-vsync no`: show each mirrored frame when it arrives (UxPlay's advice for a Mac's
+    // screen); with the client's timestamps, frames can all count as late and none shows.
     cmd.arg("-n")
         .arg(name)
         .arg("-nh")
-        .arg("-fs")
         .arg("-d")
+        .arg("-vsync")
+        .arg("no")
         .arg("-p")
         .arg("-ca")
         .arg(cover_file);
     if wayland {
-        // autovideosink may pick a sink that needs X11.
+        // autovideosink may pick a sink that needs X11. No `-fs`: it sets waylandsink's
+        // `fullscreen`, which fails under cage ("Window has no size set", reproduced
+        // headless), ending the client's session at once, sound included (a Mac's Apple
+        // Music starts a video session too). cage shows every window fullscreen anyway.
         cmd.arg("-vs").arg("waylandsink");
+    } else {
+        cmd.arg("-fs");
     }
     cmd.env("UXPLAYRC", rc_file)
         // The same sound role as our players (`player::MPV_PIPEWIRE_PROPS`).
@@ -582,7 +600,14 @@ mod tests {
     fn network_names() {
         assert_eq!(network_name("Wohnzimmer"), "Wohnzimmer");
         assert_eq!(network_name("  "), "curator");
-        assert_eq!(network_name("a.b\nc"), "abc");
+        assert_eq!(network_name("a.b\nc"), "a b c");
+        assert_eq!(
+            network_name("Thees & Enno Medienzeit 🚀"),
+            "Thees & Enno Medienzeit"
+        );
+        assert_eq!(network_name("🎬 Kino ✨ Zimmer"), "Kino Zimmer");
+        assert_eq!(network_name("🚀"), "curator");
+        assert_eq!(network_name("Café Müller's TV"), "Café Müller's TV");
         assert!(network_name(&"ä".repeat(50)).len() <= MAX_NAME_BYTES);
     }
 
@@ -602,8 +627,9 @@ mod tests {
             "-n",
             "TV",
             "-nh",
-            "-fs",
             "-d",
+            "-vsync",
+            "no",
             "-p",
             "-vs",
             "waylandsink",
@@ -621,7 +647,9 @@ mod tests {
             .find(|(k, _)| *k == "UXPLAYRC")
             .and_then(|(_, v)| v);
         assert_eq!(rc, Some(std::ffi::OsStr::new("/cache/uxplayrc")));
+        assert!(!args.iter().any(|a| a == "-fs"), "-fs breaks waylandsink");
         let x11 = command("TV", Path::new("/x"), Path::new("/c"), false);
         assert!(!x11.get_args().any(|a| a == "waylandsink"));
+        assert!(x11.get_args().any(|a| a == "-fs"));
     }
 }
