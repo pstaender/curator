@@ -26,6 +26,8 @@ pub enum Category {
     Emulator,
     Tv,
     Radio,
+    /// A phone's or tablet's screen or sound (AirPlay).
+    Airplay,
 }
 
 /// What is being used: e.g. Music / "Stories" (folder) / "Janosch/01 Tiger.mp3".

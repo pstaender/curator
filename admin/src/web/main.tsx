@@ -1665,6 +1665,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   emulator: "Emulators",
   tv: "TV",
   radio: "Radio",
+  airplay: "AirPlay",
 };
 const clock = (unix: number) => new Date(unix * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -1708,7 +1709,7 @@ function UsageTab(props: ConfigProps & { setNotice: (n: Notice) => void }) {
           <span>
             Collect usage statistics
             <small>
-              The media center notes on which day, from when to when, which video, TV channel, music, radio station, website, disc, game, emulator or program was
+              The media center notes on which day, from when to when, which video, TV channel, music, radio station, website, disc, game, emulator, program or AirPlay device was
               used. Everything stays on this computer.
             </small>
           </span>

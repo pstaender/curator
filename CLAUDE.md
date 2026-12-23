@@ -128,6 +128,29 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   `LockView::for_purpose`). A lock on the new home screen found within 10 s of that PIN
   (`App::pin_switched`) opens straight at the unlock choices: no second PIN. Admin: bar above the per-home-screen tabs (select, New, Rename,
   Make default, Delete), preset to ★; Status and Time limits use the same selection.
+- **AirPlay (implemented, `src/airplay.rs`):** UxPlay (apt `uxplay`, GPL, own process
+  like the players; decided over shairplay-rust, which is audio-only so far, LGPL, young,
+  and has FairPlay code of unclear origin, and shairport-sync, audio-only and AirPlay 1 in
+  Ubuntu 24.04). A round AirPlay button on the home screen (between search and home
+  screens, only when `uxplay` is in PATH) switches it on/off; **off at every start**, not in
+  the config, **no PIN** (decided). While on, UxPlay runs unless the lock screen, the exit
+  PIN, a player/website/program or the remote/gamepad setup is in front
+  (`App::sync_airplay`, from `poll_background`, so also while covered); it is restarted
+  30 s after a crash. Name: the home screen's title (`network_name`), `-nh -fs -d`,
+  `-vs waylandsink` without X11; `UXPLAYRC` = an empty file in
+  `$XDG_CACHE_HOME/curator/airplay/` (no `~/.uxplayrc`; no `-key`/`-reg`/`-dacp` files).
+  Connections come from its log on stdout (line-buffered via `stdbuf -oL`): "Open
+  connections: N" (debug level only, hence `-d`), "connection request from <name> (…)",
+  mirroring from "Begin streaming to GStreamer video pipeline" until "raop_rtp_mirror tcp
+  socket is closed". While connected: usage time counts (also on the home screen and
+  under the screensaver), no screensaver, statistics category `airplay` (the client's
+  name); while mirroring our window goes below UxPlay's (`keep_player_in_front`), and the
+  remote's return/home button (device) or holding home ends it (UxPlay is stopped and
+  started again without the client). mDNS needs avahi-daemon (`setup.sh` / `install.sh`
+  install `uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad avahi-daemon`).
+  Fixed ports with `-p` (UxPlay picks random ones otherwise): TCP 7000/7001/7100, UDP
+  6000/6001/7011 (firewall: see "Firewall" below).
+  Not yet checked with a real iPhone or under cage.
 - **Usage statistics (implemented, `statistics` in config.json, `src/stats.rs`, admin:
   Parental control → Usage):** off by default. `Recorder::update` every frame with "what is
   in front" (`App::current_activity`: disc, video file, music track, pictures folder,
@@ -723,6 +746,7 @@ src/
   pictures.rs     picture decoding for the built-in viewer (AVIF through mpv)
   slideshow.rs    slideshow order, timer, transitions, Ken Burns (pure)
   favorites.rs    starred files (favorites.json), filters
+  airplay.rs      AirPlay receiver: UxPlay process, its log (connections, mirroring)
   audio.rs        built-in music player (windowless mpv controlled over IPC)
   volume.rs       system volume for the remote's volume buttons (wpctl / pactl)
   screensaver.rs  screensaver timing, title motion/colors, aerial files
@@ -752,6 +776,7 @@ scripts/
   install.sh      kiosk install for the current account (cage session, admin service)
   uninstall.sh    undoes install.sh (--purge: also settings and data)
   remote-access.sh  udev rule: read access to the remote only (for src/remote.rs)
+  firewall.sh     ufw rules for the admin panel and AirPlay (any network)
   config.rs       config.json: types, validation, load/reload (fail closed)
   control.rs      control socket for the admin interface (reload/status)
 web/              curator-web: locked-down fullscreen browser window (WebKitGTK via wry),
@@ -936,6 +961,16 @@ Before you consider a change done, run the formatter, linter and tests for every
   `KEY_POWER` from the device: allowed = shut down (with a PIN, after it; not on the lock
   screen or during calibration). The admin tab warns while that rule is missing
   (`remotePowerFree` in `/api/status`).
+- **Firewall (`scripts/firewall.sh`, ufw only):** `open airplay` (the AirPlay ports plus
+  mDNS UDP 5353), `open admin [PORT]` (the admin panel, default 8787), `close
+  [airplay|admin|all]`, `active`, `missing <kind>`. Network agnostic (decided): any
+  source address, IPv4 and IPv6 (one rule per port list; ufw adds the v6 twin), so it
+  works on every network; meant for computers behind a home router. Rules carry the comments
+  "curator AirPlay" / "curator admin panel", and close deletes exactly those (by number,
+  highest first); open replaces them. `install.sh` asks for each (only while ufw is active
+  and the rules are missing; admin not when `admin-server.json` sets a loopback host; the
+  port is read from it): `--yes` opens, no answer / no terminal / no shows the commands at
+  the end; `--update` asks nothing and only shows them. `uninstall.sh` runs `close all`.
 - **Installer / setup script:** autologin works differently per display manager (GDM, SDDM,
   LightDM). Handle that in a setup script that supports all three, not in the app, so the app
   itself stays desktop-agnostic.

@@ -8,6 +8,8 @@
 #     app menu, Alt+Tab or notifications) and makes it this account's default session,
 #   - runs the admin panel as a systemd user service on port 8787 (reachable from the home
 #     network; port/address: admin-server.json, see README), also while nobody is logged in.
+#   - with the firewall (ufw) on: asks whether to open the admin panel's and AirPlay's ports
+#     (scripts/firewall.sh; otherwise it shows the commands at the end).
 #
 # Recommended: a separate account without admin rights for the media center, e.g.
 #   sudo adduser tv && scripts/install.sh --user tv     (run from your own admin account)
@@ -19,7 +21,8 @@
 # Usage:  scripts/install.sh [--user NAME] [--yes] [--no-makemkv] [--skip-packages] [--update]
 #   --user NAME      the media center account (default: the current user); building and
 #                    sudo happen as the current user
-#   --yes            don't ask for confirmation
+#   --yes            don't ask for confirmation (with ufw on: opens the admin panel's and
+#                    AirPlay's ports without asking)
 #   --no-makemkv     no Blu-ray support (don't build MakeMKV)
 #   --skip-packages  don't run scripts/setup.sh (packages and MakeMKV are already installed)
 #   --update         only rebuild and replace the installed media center, website window and
@@ -168,6 +171,11 @@ fi
 if ! dpkg -s qtwayland5 >/dev/null 2>&1; then
     info "Installing Wayland support for VLC (qtwayland5)"
     sudo apt-get install -y qtwayland5
+fi
+# AirPlay (UxPlay), also on --update. Only installed: it runs while switched on on the TV.
+if ! dpkg -s uxplay >/dev/null 2>&1; then
+    info "Installing the AirPlay receiver (uxplay)"
+    sudo apt-get install -y uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad avahi-daemon
 fi
 
 if ! command -v cargo >/dev/null && [[ -x $HOME/.cargo/bin/cargo ]]; then
@@ -363,6 +371,59 @@ target_systemctl enable "$SERVICE_NAME"
 target_systemctl restart "$SERVICE_NAME" ||
     warn "the admin panel didn't start: systemctl --user status $SERVICE_NAME (as '$TARGET_USER')"
 
+# ---------------------------------------------------------------------------- firewall
+
+# With ufw on, the admin panel and AirPlay can't be reached from other devices until their
+# ports are open: ask (scripts/firewall.sh, any network). --yes opens them; without a
+# terminal, or when the answer is no, the command to do it later is shown at the end.
+# --update asks nothing: it only shows the commands for ports that aren't open.
+FIREWALL_HINTS=()
+# A setting of admin-server.json (if there is one), read as text: "port": 8787, "host": "…".
+admin_setting() {
+    as_target sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}[:space:]]*\).*/\1/p" \
+        "$TARGET_HOME/.config/curator/admin-server.json" 2>/dev/null | head -n1 || true
+}
+ADMIN_PORT="$(admin_setting port)"
+[[ $ADMIN_PORT =~ ^[0-9]+$ ]] || ADMIN_PORT=8787
+ADMIN_HOST="$(admin_setting host)"
+ask_open_port() { # kind, question, [port]
+    local kind="$1" question="$2" port="${3:-}" answer=""
+    "$REPO/scripts/firewall.sh" missing "$kind" || return 0 # ufw off, or already open
+    local later="scripts/firewall.sh open $kind${port:+ $port}"
+    if [[ $UPDATE -eq 1 ]]; then
+        FIREWALL_HINTS+=("$later")
+        return 0
+    fi
+    if [[ $ASSUME_YES -eq 1 ]]; then
+        answer=yes
+    elif [[ -t 0 ]]; then
+        echo
+        read -r -p "$question [Y/n] " answer
+        answer="${answer:-yes}"
+    fi
+    if [[ $answer =~ ^([yY]|[yY][eE][sS]|[jJ]|[jJ][aA])$ ]]; then
+        "$REPO/scripts/firewall.sh" open "$kind" ${port:+"$port"} || {
+            warn "could not change ufw"
+            FIREWALL_HINTS+=("$later")
+        }
+    else
+        FIREWALL_HINTS+=("$later")
+    fi
+}
+if "$REPO/scripts/firewall.sh" active; then
+    # Not when the admin panel only listens on this computer.
+    if [[ $ADMIN_HOST != 127.* && $ADMIN_HOST != localhost && $ADMIN_HOST != ::1 ]]; then
+        ask_open_port admin "The firewall (ufw) is on. Open the admin panel's port $ADMIN_PORT, so parents can use it from their phone or laptop?" "$ADMIN_PORT"
+    fi
+    ask_open_port airplay "Open the AirPlay ports (TCP 7000, 7001, 7100; UDP 6000, 6001, 7011; mDNS 5353), so iPhones, iPads and Macs can find the TV?"
+fi
+firewall_hints() {
+    [[ ${#FIREWALL_HINTS[@]} -gt 0 ]] || return 0
+    echo
+    echo "  * The firewall (ufw) blocks these from other devices; to open them:"
+    printf '      %s\n' "${FIREWALL_HINTS[@]}"
+}
+
 # ---------------------------------------------------------------------------- MakeMKV key
 
 # MakeMKV reads its key from the home of the account that plays the disc.
@@ -393,6 +454,7 @@ $(printf '\033[1;32m')Updated.$(printf '\033[0m')
   * A running media center keeps the old version until it restarts: admin panel → Restart
     media center, or log '$TARGET_USER' out and in again.
 EOF
+    firewall_hints
     exit 0
 fi
 cat <<EOF
@@ -412,3 +474,4 @@ $(printf '\033[1;32m')Done.$(printf '\033[0m')
     screen, or run scripts/uninstall.sh.
   * Logs: journalctl -t curator (media center), journalctl --user -u $SERVICE_NAME (admin; both as '$TARGET_USER')
 EOF
+firewall_hints

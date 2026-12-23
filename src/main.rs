@@ -1,3 +1,4 @@
+mod airplay;
 mod audio;
 mod blocks;
 mod bricks;

@@ -35,6 +35,9 @@ APT_PACKAGES=(
     libbluray-bdj default-jre
     # Website window (curator-web: WebKitGTK via wry/tao)
     libwebkit2gtk-4.1-dev libdbus-1-dev
+    # AirPlay receiver (src/airplay.rs): UxPlay, its GStreamer sinks (waylandsink is in
+    # plugins-bad) and avahi for the mDNS announcement
+    uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad avahi-daemon
 )
 
 info() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }

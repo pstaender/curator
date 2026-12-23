@@ -155,6 +155,11 @@ pub fn picture_cache_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join(APP).join("pictures"))
 }
 
+/// `$XDG_CACHE_HOME/curator/airplay`: UxPlay's (empty) startup file (`airplay.rs`).
+pub fn airplay_cache_dir() -> Option<PathBuf> {
+    Some(dirs::cache_dir()?.join(APP).join("airplay"))
+}
+
 pub fn emulator_data_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP).join("emulators"))
 }

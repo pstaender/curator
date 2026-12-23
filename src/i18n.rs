@@ -430,6 +430,16 @@ const DE: &[(&str, &str)] = &[
         "The pictures of this folder one after the other",
         "Die Bilder dieses Ordners nacheinander",
     ),
+    // AirPlay
+    ("AirPlay off", "AirPlay aus"),
+    (
+        "AirPlay on: “{name}” can be chosen on an iPhone, iPad or Mac",
+        "AirPlay an: „{name}“ kann auf einem iPhone, iPad oder Mac gewählt werden",
+    ),
+    (
+        "AirPlay can't start (see the log)",
+        "AirPlay startet nicht (siehe Protokoll)",
+    ),
     // Favorites
     ("Favorites", "Favoriten"),
     ("{n} starred", "{n} markiert"),

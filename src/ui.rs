@@ -171,6 +171,8 @@ enum Screen {
 enum TopButton {
     /// Search (only when switched on for the home screen).
     Search,
+    /// AirPlay on / off (only with UxPlay installed).
+    AirPlay,
     /// Switch the home screen (only with more than one).
     Screens,
     Exit,
@@ -1145,6 +1147,11 @@ pub struct App {
     picture_rx: Receiver<(PathBuf, Result<Picture, String>)>,
     /// Whether our window is currently pushed below a running player.
     window_below_player: bool,
+    /// AirPlay receiver (UxPlay), switched with its button (off at every start).
+    airplay: crate::airplay::AirPlay,
+    airplay_on: bool,
+    /// UxPlay is installed: the AirPlay button is shown.
+    airplay_installed: bool,
     /// Usage time and lock state (shared with the control socket).
     tracker: SharedTracker,
     /// The lock screen, while locked.
@@ -1275,6 +1282,9 @@ impl App {
             picture_tx,
             picture_rx,
             window_below_player: false,
+            airplay: crate::airplay::AirPlay::default(),
+            airplay_on: false,
+            airplay_installed: crate::airplay::installed(),
             tracker,
             lock: None,
             last_tick: Instant::now(),
@@ -1519,6 +1529,10 @@ impl App {
     fn current_activity(&self, config: &View) -> Option<Activity> {
         if self.lock.is_some() {
             return None;
+        }
+        if self.airplay.connected() {
+            let client = self.airplay.state().client.unwrap_or_default();
+            return Some(Activity::new(Category::Airplay, client, ""));
         }
         let folder_name = |id: &str| {
             config
@@ -2003,7 +2017,8 @@ impl App {
                 if matches!(v.state, crate::blocks::BlocksState::Playing(_)))
             || matches!(&self.screen, Screen::Dodger(v)
                 if matches!(v.state, crate::dodger::DodgerState::Playing(_)))
-            || matches!(&self.screen, Screen::Picture(v) if v.running());
+            || matches!(&self.screen, Screen::Picture(v) if v.running())
+            || self.airplay.connected();
         if activity || blocked {
             self.last_activity = Instant::now();
             if self.saver.is_some() {
@@ -2459,6 +2474,10 @@ impl App {
 
     /// Stop whatever runs (music, player, website) and show the home screen.
     fn go_home(&mut self) {
+        // A mirrored screen ends too (UxPlay starts again, without the client).
+        if self.airplay.connected() {
+            self.airplay.stop();
+        }
         self.screen = match std::mem::replace(&mut self.screen, Screen::Home) {
             Screen::Music(mut view) => {
                 view.player.stop();
@@ -2567,6 +2586,7 @@ impl App {
     }
 
     fn poll_background(&mut self) {
+        self.sync_airplay();
         // Search indexes: built for new or changed folders (checked every few seconds).
         if self
             .search_synced
@@ -2896,8 +2916,11 @@ impl App {
         let dt = self.last_tick.elapsed().as_secs_f64().min(5.0);
         self.last_tick = Instant::now();
         let active = self.lock.is_none()
-            && (self.saver.is_none() || matches!(self.screen, Screen::Music(_) | Screen::Radio(_)))
+            && (self.saver.is_none()
+                || matches!(self.screen, Screen::Music(_) | Screen::Radio(_))
+                || self.airplay.connected())
             && (!matches!(self.screen, Screen::Home)
+                || self.airplay.connected()
                 || self.last_input.elapsed() < Duration::from_secs(60));
 
         let (config, _) = self.config();
@@ -3271,7 +3294,8 @@ impl App {
         let buttons = 1.0
             + f32::from(u8::from(config.power.enabled))
             + f32::from(u8::from(config.screens.len() > 1))
-            + f32::from(u8::from(config.home.search));
+            + f32::from(u8::from(config.home.search))
+            + f32::from(u8::from(self.airplay_installed));
         let rect = Rect::from_min_size(
             Pos2::new(
                 // Left of the round buttons (margin 80, 76 wide, 24 apart).
@@ -3299,9 +3323,27 @@ impl App {
     /// While an external player (mpv/VLC) runs, keep our window at the bottom so the player
     /// is always visible in front of it (window managers may open it behind our fullscreen
     /// window). Afterwards: normal level and keyboard focus back to us.
+    /// Run UxPlay while AirPlay is switched on and nothing is in the way: not over the lock
+    /// screen (time up, locked), the exit PIN, a player, website or program, or the remote /
+    /// gamepad setup.
+    fn sync_airplay(&mut self) {
+        let want = self.airplay_on
+            && self.lock.is_none()
+            && self.exit_view.is_none()
+            && !matches!(
+                self.screen,
+                Screen::Playing { .. } | Screen::Calibrate(_) | Screen::PadSetup(_)
+            );
+        let name = crate::airplay::network_name(&self.config().0.home.title);
+        let ctx = self.ctx.clone();
+        self.airplay
+            .ensure(want, &name, move || ctx.request_repaint());
+    }
+
     fn keep_player_in_front(&mut self) {
         let playing = matches!(self.screen, Screen::Playing { .. })
-            || matches!(self.saver, Some(Saver::Aerial { .. }));
+            || matches!(self.saver, Some(Saver::Aerial { .. }))
+            || (self.airplay.connected() && self.airplay.state().mirroring);
         if playing == self.window_below_player {
             return;
         }
@@ -4118,6 +4160,17 @@ impl App {
             log::info!("closing the program (remote)");
             self.go_home();
         }
+        // A mirrored screen: UxPlay's window has the keys, so the remote's return / home
+        // button (read from its device) ends it.
+        if self.airplay.connected()
+            && self.airplay.state().mirroring
+            && events
+                .iter()
+                .any(|e| e.value == 1 && self.remote_map.closes_program(e.code))
+        {
+            log::info!("ending AirPlay mirroring (remote)");
+            self.airplay.stop();
+        }
     }
 
     fn take_pad_events(&mut self) -> Vec<remote::PadEvent> {
@@ -4518,6 +4571,7 @@ impl App {
         let several = config.screens.len() > 1;
         let buttons: Vec<TopButton> = [
             config.home.search.then_some(TopButton::Search),
+            self.airplay_installed.then_some(TopButton::AirPlay),
             several.then_some(TopButton::Screens),
             config.power.enabled.then_some(TopButton::Exit),
             Some(TopButton::Lock),
@@ -4769,10 +4823,13 @@ impl App {
                 Vec2::splat(size),
             )
         };
-        // Search: the leftmost.
+        // Right to left: lock, exit, home screens, AirPlay, search.
+        let slot = |b: TopButton| {
+            let at = buttons.iter().position(|x| *x == b).unwrap_or(0);
+            (size + 24.0 * s) * (buttons.len() - 1 - at) as f32
+        };
         if config.home.search {
-            let steps = 1 + config.power.enabled as u8 + several as u8;
-            let rect = button((size + 24.0 * s) * steps as f32);
+            let rect = button(slot(TopButton::Search));
             let response =
                 ui.interact(rect, ui.make_persistent_id("search-button"), Sense::click());
             let focused = home && (self.top_focus == Some(TopButton::Search) || response.hovered());
@@ -4786,9 +4843,50 @@ impl App {
                 return;
             }
         }
-        // Home screens: left of the exit button.
+        if self.airplay_installed {
+            let rect = button(slot(TopButton::AirPlay));
+            let response = ui.interact(
+                rect,
+                ui.make_persistent_id("airplay-button"),
+                Sense::click(),
+            );
+            let focused =
+                home && (self.top_focus == Some(TopButton::AirPlay) || response.hovered());
+            let problem = self.airplay.state().problem;
+            paint_airplay_button(ui.painter(), rect, focused, self.airplay_on, s);
+            if focused || response.hovered() {
+                let text = match (&problem, self.airplay_on) {
+                    (Some(_), true) => tr!("AirPlay can't start (see the log)").to_string(),
+                    (_, true) => tr!(
+                        "AirPlay on: “{name}” can be chosen on an iPhone, iPad or Mac",
+                        name = crate::airplay::network_name(&config.home.title)
+                    ),
+                    (_, false) => tr!("AirPlay off").to_string(),
+                };
+                let font = FontId::proportional(22.0 * s);
+                ui.painter().text(
+                    Pos2::new(rect.max.x, rect.max.y + 14.0 * s),
+                    Align2::RIGHT_TOP,
+                    text,
+                    font,
+                    theme::text_dim(),
+                );
+            }
+            if home
+                && (response.clicked()
+                    || (self.top_focus == Some(TopButton::AirPlay) && keys.enter))
+            {
+                self.airplay_on = !self.airplay_on;
+                log::info!(
+                    "AirPlay switched {}",
+                    if self.airplay_on { "on" } else { "off" }
+                );
+                self.sync_airplay();
+                self.ctx.request_repaint();
+            }
+        }
         if several {
-            let rect = button((size + 24.0 * s) * (1 + config.power.enabled as u8) as f32);
+            let rect = button(slot(TopButton::Screens));
             let response = ui.interact(
                 rect,
                 ui.make_persistent_id("screens-button"),
@@ -4811,9 +4909,8 @@ impl App {
                 return;
             }
         }
-        // Exit: left of the lock button.
         if config.power.enabled {
-            let rect = button(size + 24.0 * s);
+            let rect = button(slot(TopButton::Exit));
             let response = ui.interact(rect, ui.make_persistent_id("exit-button"), Sense::click());
             let focused = home && (self.top_focus == Some(TopButton::Exit) || response.hovered());
             paint_power_button(ui.painter(), rect, focused, s);
@@ -7658,6 +7755,53 @@ fn paint_search_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f3
         [lens + Vec2::splat(d), c + Vec2::splat(0.42 * r)],
         Stroke::new(0.13 * r, color),
     );
+}
+
+/// The AirPlay button: a screen with a triangle below it (our own drawing); lit when on.
+fn paint_airplay_button(painter: &egui::Painter, rect: Rect, focused: bool, on: bool, s: f32) {
+    let r = rect.width() / 2.0;
+    let c = rect.center();
+    let fill = if focused {
+        theme::accent()
+    } else if on {
+        Color32::from_rgb(0x2e, 0x9e, 0x5b)
+    } else {
+        theme::tile()
+    };
+    painter.circle_filled(c, r, fill);
+    if focused {
+        painter.circle_stroke(c, r, Stroke::new(3.0 * s, theme::text()));
+    }
+    let ink = if on || focused {
+        Color32::WHITE
+    } else {
+        theme::text()
+    };
+    let stroke = Stroke::new((0.08 * r).max(2.0), ink);
+    // The screen, open at the bottom middle where the triangle sits.
+    let screen = Rect::from_center_size(c + Vec2::new(0.0, -0.12 * r), Vec2::new(1.0 * r, 0.7 * r));
+    let gap = 0.24 * r;
+    let (l, t, rt, b) = (screen.min.x, screen.min.y, screen.max.x, screen.max.y);
+    painter.add(egui::Shape::line(
+        vec![
+            Pos2::new(c.x - gap, b),
+            Pos2::new(l, b),
+            Pos2::new(l, t),
+            Pos2::new(rt, t),
+            Pos2::new(rt, b),
+            Pos2::new(c.x + gap, b),
+        ],
+        stroke,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(c.x, b - 0.16 * r),
+            Pos2::new(c.x + 0.3 * r, c.y + 0.5 * r),
+            Pos2::new(c.x - 0.3 * r, c.y + 0.5 * r),
+        ],
+        ink,
+        Stroke::NONE,
+    ));
 }
 
 fn paint_screens_button(painter: &egui::Painter, rect: Rect, focused: bool, s: f32) {

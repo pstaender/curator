@@ -109,6 +109,8 @@ if [[ -f /etc/udev/rules.d/70-curator-remote.rules ]]; then
     sudo udevadm control --reload-rules || true
 fi
 sudo rm -rf "$PREFIX" "$PREFIX.new" "$PREFIX.old"
+# Our ports in ufw (admin panel, AirPlay): only our rules, by their comment.
+"$(dirname "${BASH_SOURCE[0]}")/firewall.sh" close all || warn "could not remove curator's rules from ufw"
 
 if [[ $PURGE -eq 1 ]]; then
     info "Deleting curator's settings, data and cache of '$INSTALL_USER'"
@@ -121,7 +123,7 @@ cat <<EOF
 
 $(printf '\033[1;32m')Done.$(printf '\033[0m') curator is removed; '$INSTALL_USER' gets the previous session at the next login.
 
-Still installed (shared with other programs): mpv, VLC, cage, Java and the build packages
+Still installed (shared with other programs): mpv, VLC, cage, UxPlay, Java and the build packages
 (see scripts/setup.sh), Rust (~/.cargo, ~/.rustup), Bun (~/.bun) and MakeMKV in /usr/local
 together with ~/.MakeMKV.
 EOF
