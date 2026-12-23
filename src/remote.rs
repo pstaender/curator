@@ -28,6 +28,7 @@ use crate::{tr, tr_noop};
 /// `KEY_BACK`, and the right click that is "return" on air-mouse remotes. Only devices that
 /// were set up for us are read, so this is never an ordinary mouse.
 pub const KEY_BACK: u16 = 158;
+pub const KEY_ESC: u16 = 1;
 pub const BTN_RIGHT: u16 = 0x111;
 /// `KEY_POWER`: logind doesn't act on it for remotes set up with `scripts/remote-access.sh`.
 pub const KEY_POWER: u16 = 116;
@@ -217,6 +218,13 @@ impl RemoteMap {
             .is_some_and(|b| b.codes.contains(&code));
         let used_otherwise = self.buttons.values().any(|b| b.codes.contains(&code));
         learned_as_back || (!used_otherwise && matches!(code, KEY_BACK | BTN_RIGHT))
+    }
+
+    /// Ends a mirrored AirPlay screen: what closes a program (return / back, home) and
+    /// Esc, unless Esc was learned for something else.
+    pub fn ends_mirroring(&self, code: u16) -> bool {
+        self.closes_program(code)
+            || (code == KEY_ESC && !self.buttons.values().any(|b| b.codes.contains(&code)))
     }
 
     /// Learned window keys (`key:…`) besides the built-in ones, e.g. a remote whose back
@@ -789,6 +797,25 @@ mod tests {
         assert!(map.closes_program(200), "learned, even if a window gets it");
         assert!(!map.closes_program(KEY_BACK), "this remote's OK button");
         assert!(map.closes_program(BTN_RIGHT), "pointer mode");
+    }
+
+    #[test]
+    fn return_home_and_esc_end_mirroring() {
+        let empty = RemoteMap::default();
+        for code in [KEY_BACK, BTN_RIGHT, KEY_HOMEPAGE, KEY_ESC] {
+            assert!(empty.ends_mirroring(code), "{code}");
+        }
+        assert!(!empty.closes_program(KEY_ESC), "programs keep their Esc");
+        assert!(!empty.ends_mirroring(KEY_SELECT));
+        let mut map = RemoteMap::default();
+        map.buttons.insert(
+            Action::Ok,
+            Button {
+                codes: vec![KEY_ESC],
+                window: vec![],
+            },
+        );
+        assert!(!map.ends_mirroring(KEY_ESC), "this remote's OK button");
     }
 
     fn raw(kind: u16, code: u16, value: i32) -> Vec<u8> {

@@ -4371,12 +4371,12 @@ impl App {
             self.go_home();
         }
         // A mirrored screen: UxPlay's window has the keys, so the remote's return / home
-        // button (read from its device) ends it.
+        // button or Esc (read from its device) ends it.
         if self.airplay.connected()
             && self.airplay.state().mirroring
             && events
                 .iter()
-                .any(|e| e.value == 1 && self.remote_map.closes_program(e.code))
+                .any(|e| e.value == 1 && self.remote_map.ends_mirroring(e.code))
         {
             log::info!("ending AirPlay mirroring (remote)");
             self.airplay.stop();
@@ -4473,8 +4473,11 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // UxPlay's mirrored screen covers our window too: without this its remote buttons
+        // were never read (`ui` doesn't run while covered).
         let in_front = matches!(self.screen, Screen::Playing { .. })
-            || matches!(self.saver, Some(Saver::Aerial { .. }));
+            || matches!(self.saver, Some(Saver::Aerial { .. }))
+            || (self.airplay.connected() && self.airplay.state().mirroring);
         if in_front && self.last_ui_frame.elapsed() >= COVERED_AFTER {
             self.while_covered();
         }

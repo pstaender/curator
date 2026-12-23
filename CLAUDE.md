@@ -147,7 +147,7 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   socket is closed". While connected: usage time counts (also on the home screen and
   under the screensaver), no screensaver, statistics category `airplay` (the client's
   name); while mirroring our window goes below UxPlay's (`keep_player_in_front`), and the
-  remote's return/home button (device) or holding home ends it (UxPlay is stopped and
+  remote's return/home button or Esc (device; `RemoteMap::ends_mirroring`) or holding home ends it (read in `while_covered`: `logic` counts mirroring as covering) (UxPlay is stopped and
   started again without the client). mDNS needs avahi-daemon (`setup.sh` / `install.sh`
   install `uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad avahi-daemon`).
   Fixed ports with `-p` (UxPlay picks random ones otherwise): TCP 7000/7001/7100, UDP
@@ -167,7 +167,12 @@ media either: mpv gets `--screenshot-dir` and `--watch-later-dir` inside our cac
   UxPlay running, so the new one failed with "Error initialising socket 98" (ports in use)
   and nothing was received. That message (or "Is another instance") marks it broken:
   stopped, tried again after 30 s.
-  Audio checked with a MacBook (connects); mirroring not seen yet.
+  Checked with a MacBook (macOS 26.5): mirroring with sound, and the Mac's system sound
+  (Control Center → Sound) work. **The macOS Music app doesn't** (known limit, decided not
+  to work around): it contacts the announced AirPlay port 7001, which UxPlay doesn't serve
+  (announcing 7000 instead, `-p tcp 7100,7000,7000`, lets it through), and then sends a
+  FairPlay setup with a version other than 3, which UxPlay refuses (`fairplay_setup`, same
+  in 1.73.7) → "not compatible with this version of Music". iPhone not tried yet.
 - **Usage statistics (implemented, `statistics` in config.json, `src/stats.rs`, admin:
   Parental control → Usage):** off by default. `Recorder::update` every frame with "what is
   in front" (`App::current_activity`: disc, video file, music track, pictures folder,
